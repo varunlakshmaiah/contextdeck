@@ -9,3 +9,5 @@ logs/
 *.log
 .env
 .env.*
+*.sdPlugin/extension/
+*.sdPlugin/profiles/
