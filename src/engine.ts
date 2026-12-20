@@ -56,6 +56,7 @@ export interface EngineDeps {
 	writeLayout: (l: LayoutDef) => string;
 	removeLayout: (id: string) => void;
 	saveSetupState: (s: Record<string, SetupRecord>) => void;
+	saveSecretHosts: (h: Record<string, string[]>) => void;
 	savePrefs: (p: { llm?: string | null }) => void;
 	openFile: (path: string) => Promise<void>;
 	icons: () => Record<string, string>;
@@ -84,6 +85,10 @@ export class Engine extends EventEmitter {
 	overlay: Overlay | null = null;
 	sources: Record<string, string> = {};           // layout id -> file
 	setupState: Record<string, SetupRecord> = {};
+	secretHosts: Record<string, string[]> = {};   // secret name -> hosts you allowed on the deck
+	private hostDenied = new Set<string>();         // "NAME host" denied (or unanswered) until the next config load
+	private hostAsks = new Map<string, Promise<boolean>>();
+	private askQueue: Promise<unknown> = Promise.resolve();
 	setupRunning: string | null = null;
 	llmOverride: string | null = null;
 	reloadConfig: () => void = () => undefined;
@@ -184,6 +189,7 @@ export class Engine extends EventEmitter {
 		writeLayout: (l) => writeLayout(l),
 		removeLayout: (id) => void deleteLayout(id),
 		saveSetupState: () => undefined,
+		saveSecretHosts: () => undefined,
 		savePrefs: () => undefined,
 		openFile: (p) => this.os.open(p),
 		icons: () => loadIcons(),
@@ -195,7 +201,7 @@ export class Engine extends EventEmitter {
 		fetchPage: (u) => fetchPage(u),
 		loadResearch: () => undefined,
 		saveResearch: () => undefined,
-		evaluateInfo: (spec, decls) => evaluate(spec, { state: this.state, secrets: this.deps.secrets, decls, fetchImpl: this.deps.fetch }),
+		evaluateInfo: (spec, decls) => evaluate(spec, { state: this.state, secrets: this.deps.secrets, decls, fetchImpl: this.deps.fetch, approve: (n, h) => this.approveSecretHost(n, h) }),
 		fetch: (...a) => fetch(...a),
 	};
 
@@ -218,6 +224,7 @@ export class Engine extends EventEmitter {
 
 	setConfig(cfg: Config | undefined, errors: string[]) {
 		this.configErrors = errors;
+		this.hostDenied.clear();
 		if (cfg) {
 			this.config = cfg;
 			setCmdKey(cfg.settings?.cmdKey);
@@ -268,6 +275,36 @@ export class Engine extends EventEmitter {
 	private freshReport(): BrowserReport | undefined {
 		const r = this.browserReport;
 		return r && r.focused && Date.now() - r.at < 30 * 60_000 ? r : undefined;
+	}
+
+	/** First send of a secret to a host: ask on the deck (one question at a time) and remember an Allow. */
+	approveSecretHost(name: string, host: string): Promise<boolean> {
+		if (this.secretHosts[name]?.includes(host)) return Promise.resolve(true);
+		const k = `${name} ${host}`;
+		if (this.hostDenied.has(k)) return Promise.resolve(false);
+		let p = this.hostAsks.get(k);
+		if (p) return p;
+		p = this.askQueue.then(async () => {
+			if (this.secretHosts[name]?.includes(host)) return true;
+			const id = this.showOverlay({
+				title: `Send ${name} to ${host}?`,
+				items: [
+					{ label: "Allow", sub: host.slice(0, 14), icon: "check", color: "#22C55E", value: "allow" },
+					{ label: "Deny", sub: name.slice(0, 14), icon: "x", color: "#EF4444", value: "deny" },
+				],
+				onPick: "return",
+				timeoutMs: 60_000,
+			});
+			void this.os.notify(`A layout wants to send ${name} to ${host}. Press Allow or Deny on your Stream Deck.`, "ContextDeck");
+			const ok = (await this.waitForPick(id, 60_000)).picked === "allow";
+			if (ok) { (this.secretHosts[name] ??= []).push(host); this.deps.saveSecretHosts(this.secretHosts); }
+			else this.hostDenied.add(k);
+			this.log(`secret ${name} → ${host}: ${ok ? "allowed" : "denied"}`);
+			return ok;
+		}).finally(() => this.hostAsks.delete(k));
+		this.hostAsks.set(k, p);
+		this.askQueue = p.catch(() => false);
+		return p;
 	}
 
 	/** Pairing: a client (the browser extension) asks for the API token; you allow it on the deck. */
@@ -798,7 +835,7 @@ export class Engine extends EventEmitter {
 			case "copy": return void (await this.os.setClipboard(t(a.text)));
 			case "http": {
 				const raw = { url: t(a.url), headers: { "content-type": "application/json", ...a.headers }, body: a.body === undefined ? undefined : t(JSON.stringify(a.body)) };
-				const req = await withSecrets(raw, raw.url, this.declsFor(owner), this.deps.secrets);
+				const req = await withSecrets(raw, raw.url, this.declsFor(owner), this.deps.secrets, (n, h) => this.approveSecretHost(n, h));
 				const res = await this.deps.fetch(req.url, { method: a.method ?? (a.body ? "POST" : "GET"), headers: req.headers, body: req.body, signal: AbortSignal.timeout(10_000) });
 				if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(req.url).host}`);
 				if (index >= 0) this.flash(index, "#22C55E", undefined, 600);
