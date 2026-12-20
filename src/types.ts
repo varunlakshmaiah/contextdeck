@@ -46,6 +46,8 @@ type ActionBase =
 	| { type: "menu"; path: string[] }                     // click a menu item of the front app, e.g. ["View","Zoom In"]
 	| { type: "setup"; force?: boolean; update?: boolean } // auto-configure the app/site in front
 	| { type: "deckMenu" }                                 // ContextDeck's own menu on the keys
+	| { type: "back" }                                     // bring the previous app to the front
+	| { type: "discard" }                                  // throw away the generated layout in front
 	| { type: "secretSet"; name: string }                  // prompt for a secret and store it in the Keychain
 	| { type: "reload" }
 	| { type: "editLayout"; layout?: string }
@@ -103,6 +105,7 @@ export interface KeyDef {
 	hold?: Action;           // on long press (> holdMs)
 	info?: InfoSpec;         // live read-only value shown on the key
 	requires?: string[];     // secret names needed; the key shows "needs NAME" until they exist
+	attention?: { state: string; is: string[] }; // a moment: framed in amber (and named on the badge) while state[state] is one of `is`
 	meta?: Meta;
 }
 
@@ -198,6 +201,8 @@ export interface ResearchSettings {
 
 export interface Settings extends LlmSettings {
 	pollMs?: number;
+	badge?: boolean;                      // the context badge on key 0: where you are, tap = Home, hold = context menu (true)
+	pages?: "compact" | "full";           // compact: Smart, More, System (default); full: also every level and extra page in full
 	settleMs?: number;                    // a new app/site/CLI must stay in front this long before the deck switches (400)
 	freezeMs?: number;                    // context switches wait until this long after your last press, turn or touch (1500)
 	inputGuardMs?: number;                // presses this soon after an automatic switch are ignored (300)
@@ -253,4 +258,5 @@ export interface Resolved {
 	dials: (DialDef | null)[]; // 4
 	keyOwners: (LayoutDef | null)[];
 	dialOwners: (LayoutDef | null)[];
+	badge?: number;            // the context badge's key (Home / context menu), drawn by the engine
 }

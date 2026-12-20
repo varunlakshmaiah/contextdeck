@@ -48,6 +48,9 @@ export interface KeyVisual {
 	empty?: boolean;
 	bar?: number;         // 0..1 progress bar along the bottom (info keys)
 	dim?: boolean;        // inactive (e.g. needs a secret)
+	border?: string;      // a frame around the key: the badge, or a moment that needs you
+	hold?: boolean;       // does something else when held: a notch in the top-right corner
+	guess?: boolean;      // generated from the model's memory only (not menus or docs): a hollow dot top-left
 }
 
 export function renderKey(v: KeyVisual): string {
@@ -83,6 +86,9 @@ export function renderKey(v: KeyVisual): string {
 		parts.push(`<rect x="10" y="134" width="124" height="5" rx="2.5" fill="#3F3F46"/><rect x="10" y="134" width="${Math.max(5, 124 * b)}" height="5" rx="2.5" fill="${v.color}"/>`);
 	}
 	if (v.dim) parts.push(`<rect width="${W}" height="${W}" fill="${v.bg}" opacity="0.45"/>`);
+	if (v.hold) parts.push(`<path d="M${W} 5 L${W} 25 L${W - 20} 5 Z" fill="#71717A"/>`);
+	if (v.guess) parts.push(`<circle cx="13" cy="17" r="4.5" fill="none" stroke="#FBBF24" stroke-width="2"/>`);
+	if (v.border) parts.push(`<rect x="2.5" y="2.5" width="${W - 5}" height="${W - 5}" rx="10" fill="none" stroke="${v.border}" stroke-width="5"/>`);
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${W}" viewBox="0 0 ${W} ${W}">${parts.join("")}</svg>`;
 }
 

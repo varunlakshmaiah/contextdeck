@@ -33,6 +33,10 @@
 			"sub": "agent prompt",
 			"icon": "check",
 			"color": "#22C55E",
+			"attention": {
+				"state": "agent.status",
+				"is": ["waiting", "needs-approval"]
+			},
 			"action": {
 				"type": "keys",
 				"keys": "return"

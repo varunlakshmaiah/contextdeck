@@ -43,6 +43,8 @@ export interface Platform {
 	frontmost(): Promise<Front>;
 	/** The command-line tool running in the front terminal's active tab ("claude", "codex"), if it can tell. */
 	frontCli?(front: Front): Promise<string | undefined>;
+	/** Brings an app to the front by its id (Back). */
+	activate?(appId: string): Promise<void>;
 	browserTab(appId: string): Promise<{ url: string; title: string }>;
 	windowTitle(): Promise<string>;
 	readWindowText(appId?: string): Promise<string>;

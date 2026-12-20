@@ -7,7 +7,17 @@ All notable changes to ContextDeck. Versions follow the plugin manifest (`0.5.1`
 ### Changed
 - **Calm switching.** The deck no longer changes under your hand: a new context must stay in front for 0.4 s (`settleMs`), switches wait until 1.5 s after your last press, turn or touch and while a key is held (`freezeMs`), and presses in the first 0.3 s after an automatic switch are ignored (`inputGuardMs`).
 
+- **A fixed frame.** Key 1 is the context badge: it names where you are, tap = Home, hold = context menu. Each layer owns its keys (inside on the top row, app keys from key 5, AI key on key 8, volume on dial 4), so app keys no longer move when a site or CLI comes and goes.
+- **Colour means layer:** key stripes are orange (inside), blue (app), grey (system), amber (takeover); the layout's colour moves to the badge.
+- **Compact pages:** Smart, More, System (`settings.pages: "full"` for the old page per level).
+- **Set up is offered on the badge** instead of taking over key 7; auto setup applies a new layout only when the deck is idle, and announces it.
+- The deck menu moved to holding the badge, closes when you let go, and has Close where Home is.
+
 ### Added
+- **Back** to the previous app, **Discard** for AI-made layouts, and Pin shown on the badge.
+- **Moments:** keys with `attention` get an amber frame while a state holds (the Terminal's Approve while an agent waits), and the badge names them from any page.
+- Marks on keys: a corner notch for hold actions, a hollow dot for AI-made keys known only from the model's memory.
+- `docs/usability-test.md`: a scripted task set to measure wrong presses before and after.
 - **Where you are, on the touch strip.** Dial 1's corner names the context (`Chrome › YouTube`), and every automatic switch shows the new context across the whole strip for 1.5 s (`announce: false` turns it off).
 
 ## [0.6.0] - 2026-12-20

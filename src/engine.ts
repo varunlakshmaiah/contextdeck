@@ -40,6 +40,9 @@ interface Overlay extends OverlaySpec { id: string; keys: (KeyDef | null)[]; tim
 const DEFAULT_ACCENT = "#F97316";
 const DEFAULT_BG = "#111113";
 const SETUP_COLOR = "#A78BFA";
+/** Colour means layer, never brand: the stripe says where a key comes from. Brand colour stays on the badge. */
+const LAYER_COLORS: Record<string, string> = { system: "#71717A", app: "#38BDF8", sub: "#F97316", takeover: "#F59E0B" };
+const ATTENTION_COLOR = "#F59E0B";
 const NEEDS_KEY_COLOR = "#FBBF24";
 /** Never offer setup for these (system UI, the deck itself, search engines). */
 // CLIs: ssh/tmux/screen/mosh hide the real tool running inside them.
@@ -91,6 +94,10 @@ export class Engine extends EventEmitter {
 	private recheckTimer?: ReturnType<typeof setTimeout>;
 	private ignoredKeys = new Set<number>();         // key downs swallowed by the input guard: swallow their key up too
 	banner?: { text: string; until: number };       // the "you are now in …" announcement across the touch strip
+	private badgeDown?: { held: boolean; timer: ReturnType<typeof setTimeout> };
+	private menuUsed = false;                        // a key was pressed in the context menu while the badge was held
+	setupTarget?: SetupTarget;                       // something here can be set up: the badge offers it
+	history: { bundleId: string; app: string }[] = []; // apps you came from, most recent first (Back)
 	private bannerTimer?: ReturnType<typeof setTimeout>;
 	modes: Record<string, string> = {};
 	overlay: Overlay | null = null;
@@ -384,9 +391,9 @@ export class Engine extends EventEmitter {
 	}
 
 	/** Shows the new context across the touch strip for a moment, so a switch is never a silent surprise. */
-	private announce() {
+	private announce(text = this.contextLabel()) {
 		if (this.settings.announce === false) return;
-		this.banner = { text: this.contextLabel(), until: Date.now() + 1500 };
+		this.banner = { text, until: Date.now() + 1500 };
 		this.redrawDials();
 		clearTimeout(this.bannerTimer);
 		this.bannerTimer = setTimeout(() => { this.banner = undefined; this.redrawDials(); }, 1500);
@@ -441,8 +448,9 @@ export class Engine extends EventEmitter {
 		const key = this.ctxKey(next);
 		if (key === this.ctxKey(this.ctx) || !this.ctx.bundleId) this.pendingCtx = undefined;
 		else if (!this.settleContext(key)) return;
-		const before = this.layoutIds();
+		const before = this.layoutIds(), was = { bundleId: this.ctx.bundleId, app: this.ctx.app };
 		this.updateContext(next);
+		if (was.bundleId && was.bundleId !== next.bundleId) this.history = [was, ...this.history.filter((h) => h.bundleId !== was.bundleId && h.bundleId !== next.bundleId)].slice(0, 10);
 		if (before && this.layoutIds() !== before) { this.autoChangedAt = Date.now(); this.announce(); }
 		if (changed) {
 			this.drawKey(0);
@@ -492,7 +500,12 @@ export class Engine extends EventEmitter {
 		if (p === "next") idx = (idx + 1) % pages.length;
 		else if (p === "prev") idx = (idx - 1 + pages.length) % pages.length;
 		else if (typeof p === "number") idx = Math.max(0, Math.min(pages.length - 1, p));
-		else idx = Math.max(0, pages.findIndex((x) => x.id === p || x.level === p));
+		else {
+			idx = pages.findIndex((x) => x.id === p || x.level === p);
+			// Compact pages have no per-level page: "sub"/"app" (older layouts, scripts) mean More, where those keys are.
+			if (idx < 0 && (p === "sub" || p === "app")) idx = pages.findIndex((x) => x.id === "more");
+			idx = Math.max(0, idx);
+		}
 		this.page = pages[idx]?.id ?? 0;
 		this.pageMemory.set(this.contextKey, String(this.page));
 		this.recompute(true);
@@ -512,7 +525,9 @@ export class Engine extends EventEmitter {
 		}
 		const r = this.page === 0 ? base : resolve(this.config, this.ctx, { forcedId: this.forcedLayout, modes: this.modes, page: this.page, geometry });
 		const target = this.setupTargetFor(r);
-		if (target && r.page === 0) {
+		this.setupTarget = target;
+		if (target && r.badge !== undefined && !target.update) this.maybeAutoSetup(target);
+		if (target && r.page === 0 && r.badge === undefined) {
 			const slot = isNative(geometry) ? Math.min(KEY_COUNT - 1, Math.max(0, this.settings.setupSlot ?? 6)) : normalize(this.config, geometry).zones.app.keys.filter((i) => i < geometry.keys).at(-1) ?? 0;
 			const rec = this.setupState[target.id];
 			r.keys = [...r.keys];
@@ -602,13 +617,14 @@ export class Engine extends EventEmitter {
 
 	private keyImage(index: number): string {
 		const { def, owner } = this.currentSlots()[index];
-		const stripe = this.overlay ? "#A78BFA" : owner?.color ?? this.resolved.layout.color;
+		const stripe = this.overlay ? "#A78BFA" : owner ? LAYER_COLORS[levelOf(owner)] : "#52525B";
 		if (this.configErrors.length && index === 0 && !this.overlay) {
 			return renderKey({ label: "Config error", sub: "see debug.json", icon: "triangle-alert", color: "#EF4444", bg: this.bg, stripe: "#EF4444" });
 		}
 		if (this.diag.detector === "none" && index === 0 && !this.overlay) {
 			return renderKey({ label: "Can't see apps", sub: "debug.json", icon: "eye-off", color: "#EF4444", bg: this.bg, stripe: "#EF4444" });
 		}
+		if (!this.overlay && index === this.resolved.badge) return this.badgeImage();
 		const flash = this.flashes.get(index);
 		if (flash && !def) return renderKey({ label: flash.text ?? "", icon: "bell", color: flash.color, bg: this.bg, pressed: true });
 		if (!def) return renderKey({ label: "", color: this.accent, bg: this.bg, stripe, empty: true });
@@ -634,7 +650,75 @@ export class Engine extends EventEmitter {
 			glyph: def.glyph ? template(def.glyph, this.scope()) : undefined,
 			color, bg: def.bg ?? this.bg, stripe, status,
 			pressed: this.pressed.has(index) || !!flash,
+			hold: !!def.hold, guess: def.meta?.confidence === "knowledge",
+			border: this.needsAttention(def) ? ATTENTION_COLOR : undefined,
 		});
+	}
+
+	private needsAttention(def: KeyDef | null | undefined): boolean {
+		return !!def?.attention && def.attention.is.includes(String(this.state[def.attention.state] ?? ""));
+	}
+
+	/** A key somewhere in the active layouts that is waiting on you ("Approve"), even on another page. */
+	attentionLabel(): string | undefined {
+		for (const l of Object.values(this.resolved?.levels ?? {})) {
+			for (const k of [...(l?.keys ?? []), ...(l?.pages ?? []).flatMap((p) => p.keys ?? [])]) if (k && this.needsAttention(k)) return this.label(k);
+		}
+		return undefined;
+	}
+
+	/** Key 0: where you are (inside context, app, page dots), Home on tap, the context menu on hold. */
+	private badgeImage(): string {
+		const r = this.resolved, l = r.levels, at = r.badge!;
+		const busy = this.busy.get(at);
+		if (busy) return renderKey({ label: "Working…", sub: busy, icon: "loader", color: SETUP_COLOR, bg: this.bg, stripe: SETUP_COLOR, border: SETUP_COLOR });
+		const inner = l.takeover ? l.takeover.name ?? l.takeover.id : l.sub ? l.sub.name ?? l.sub.id : this.ctx.sub;
+		const label = inner || this.ctx.app || "Desktop";
+		const dots = r.pages.length > 1 ? r.pages.map((_, i) => (i === r.page ? "\u25CF" : "\u25CB")).join("") : "";
+		const alert = this.attentionLabel();
+		const sub = alert ? `${alert}: needs you` : this.setupTarget && r.page === 0 ? "\u2728 hold: set up" : [inner ? this.ctx.app : "", dots].filter(Boolean).join(" ");
+		const brand = alert ? ATTENTION_COLOR : (l.takeover ?? l.sub ?? l.app)?.color ?? this.accent;
+		return renderKey({ label, sub, icon: this.forcedLayout ? "lock" : alert ? "bell-ring" : "house", color: brand, bg: this.bg, stripe: brand, border: brand, pressed: this.pressed.has(at) });
+	}
+
+	/** Home: page 1 of this context, any overlay closed. */
+	home() {
+		this.closeOverlay(null);
+		if (this.resolved.page !== 0) this.goPage(0);
+		else this.recompute(true);
+	}
+
+	/** Back: bring the app you were in before to the front (its keys follow). */
+	async back() {
+		const prev = this.history.find((h) => h.bundleId !== this.ctx.bundleId);
+		if (!prev) throw new Error("No earlier app to go back to");
+		if (!this.os.activate) throw new Error("Back isn't available on this OS yet");
+		await this.os.activate(prev.bundleId);
+	}
+
+	/** Throws away the generated layout in front; auto setup won't recreate it (Set up still can). */
+	discardGenerated() {
+		const r = this.resolved;
+		const l = r.levels.sub?.generated ? r.levels.sub : r.levels.app?.generated ? r.levels.app : undefined;
+		if (!l) throw new Error("No generated layout here to discard");
+		this.deps.removeLayout(l.id);
+		this.config = { ...this.config, layouts: this.config.layouts.filter((x) => x.id !== l.id) };
+		delete this.sources[l.id];
+		this.setupState[l.id] = { at: new Date().toISOString(), ok: false, error: "discarded" };
+		this.deps.saveSetupState(this.setupState);
+		this.log(`discarded ${l.id}`);
+		this.recompute(true);
+		this.announce(`Discarded ${l.name ?? l.id}`);
+	}
+
+	/** Waits until nothing was pressed, turned or touched for freezeMs and no overlay is up (auto setup applies then). */
+	private async whenIdle() {
+		const f = this.settings.freezeMs ?? 1500;
+		for (let i = 0; i < 600; i++) {
+			const idle = Date.now() - this.lastInputAt;
+			if (idle >= f && !this.pressed.size && !this.overlay) return;
+			await new Promise((res) => setTimeout(res, Math.max(100, f - idle)));
+		}
 	}
 
 	drawKey(index: number) {
@@ -652,7 +736,7 @@ export class Engine extends EventEmitter {
 	private dialVisual(index: number): { svg: string; desc: Record<string, string> } {
 		const d = this.resolved.dials[index];
 		const owner = this.resolved.dialOwners[index];
-		const stripe = owner?.color ?? this.resolved.layout.color;
+		const stripe = owner ? LAYER_COLORS[levelOf(owner)] : "#52525B";
 		const pages = this.resolved.pages.length;
 		const nav = pages > 1 ? {
 			prev: index === 0, next: index === this.geo.dials - 1,
@@ -772,6 +856,15 @@ export class Engine extends EventEmitter {
 		this.touch(device);
 		if (index >= this.geo.keys) return;
 		if (this.guarded()) { this.ignoredKeys.add(index); this.log(`key ${index + 1} ignored: keys just changed`); return; }
+		if (this.overlay?.id === "deckmenu") this.menuUsed = true;
+		if (!this.overlay && index === this.resolved.badge) {
+			// The context menu is held open (a quasimode): it closes on release, unless you let go without using it.
+			const entry = { held: false, timer: setTimeout(() => { entry.held = true; this.menuUsed = false; this.showDeckMenu(); }, this.settings.holdMs ?? 500) };
+			this.badgeDown = entry;
+			this.pressed.add(index);
+			this.drawKey(index);
+			return;
+		}
 		const { def } = this.currentSlots()[index];
 		this.pressed.add(index);
 		this.drawKey(index);
@@ -798,6 +891,17 @@ export class Engine extends EventEmitter {
 		this.touch(device);
 		if (index >= this.geo.keys) return;
 		if (this.ignoredKeys.delete(index)) return;
+		if (this.badgeDown && index === this.resolved.badge) {
+			const { held, timer } = this.badgeDown;
+			clearTimeout(timer);
+			this.badgeDown = undefined;
+			this.pressed.delete(index);
+			if (!held) this.home();
+			else if (this.menuUsed) this.closeOverlay(null);
+			else if (this.overlay) { clearTimeout(this.overlay.timer); this.overlay.timer = setTimeout(() => this.closeOverlay(null), 5000); }
+			this.drawKey(index);
+			return;
+		}
 		const { def } = this.currentSlots()[index];
 		this.pressed.delete(index);
 		this.drawKey(index);
@@ -980,12 +1084,14 @@ export class Engine extends EventEmitter {
 				return void (await this.os.clickMenu(this.ctx.bundleId, a.path));
 			}
 			case "setup": {
-				const r = await this.runSetup({ force: a.force, update: a.update, index });
+				const r = await this.runSetup({ force: a.force, update: a.update, index: this.resolved.badge ?? index });
 				if (!r.ok) throw new Error(r.error ?? "Setup failed");
 				return;
 			}
 			case "secretSet": { await this.setSecret(a.name); return; }
 			case "deckMenu": return void this.showDeckMenu();
+			case "back": return this.back();
+			case "discard": return this.discardGenerated();
 			case "ui": return this.openUi();
 			case "reload": this.reloadConfig(); this.flash(index >= 0 ? index : 0, "#22C55E", "Reloaded", 900); return;
 			case "editLayout": {
@@ -1038,7 +1144,7 @@ export class Engine extends EventEmitter {
 		this.dwellTimer = setTimeout(() => {
 			this.dwellTarget = "";
 			const now = this.setupTargetFor(this.resolved);
-			if (now?.id === t.id) void this.runSetup({ index: this.settings.setupSlot ?? 6 });
+			if (now?.id === t.id) void this.runSetup({ index: this.resolved.badge ?? this.settings.setupSlot ?? 6, auto: true });
 		}, this.settings.setupDwellMs ?? 4000);
 	}
 
@@ -1086,7 +1192,7 @@ export class Engine extends EventEmitter {
 	}
 
 	/** Menus + research → model plan → validated layout file; switches the deck to it. */
-	async runSetup(opts: { force?: boolean; update?: boolean; index?: number } = {}): Promise<SetupResult> {
+	async runSetup(opts: { force?: boolean; update?: boolean; index?: number; auto?: boolean } = {}): Promise<SetupResult> {
 		let target: Target | undefined = this.setupTargetFor(this.resolved);
 		const appL = this.resolved.levels.app, subL = this.resolved.levels.sub;
 		const generatedHere = (subL?.generated ? subL : undefined) ?? (appL?.generated ? appL : undefined);
@@ -1109,7 +1215,7 @@ export class Engine extends EventEmitter {
 		if (this.setupRunning) return { ok: false, error: `Already setting up ${this.setupRunning}` };
 		const tgt: Target = target;
 
-		const index = opts.index ?? this.settings.setupSlot ?? 6;
+		const index = opts.index ?? this.resolved.badge ?? this.settings.setupSlot ?? 6;
 		const view = this.cur;
 		const busy = (msg: string) => { if (index >= 0) this.inView(view, () => { view.busy.set(index, msg); this.drawKey(index); }); };
 		this.setupRunning = tgt.id;
@@ -1175,6 +1281,8 @@ export class Engine extends EventEmitter {
 			await check(layout.dials, "dial");
 			for (const p of layout.pages ?? []) await check(p.keys, "more key");
 
+			// Unasked (auto setup): never repaint the deck while you're using it.
+			if (opts.auto) { busy("ready"); await this.whenIdle(); }
 			busy("writing layout");
 			const file = this.deps.writeLayout(layout);
 			if (tgt.legacyId) { try { this.deps.removeLayout(tgt.legacyId); } catch { /* ignore */ } }
@@ -1186,6 +1294,7 @@ export class Engine extends EventEmitter {
 			const nKeys = all.length, nDials = (layout.dials ?? []).filter(Boolean).length, nInfo = all.filter((k) => k.info).length;
 			const secretList = Object.keys(layout.secrets ?? {});
 			this.log(`setup ${tgt.id}: wrote ${file} (${nKeys} keys, ${nDials} dials, ${nInfo} info, secrets: ${secretList.join(", ") || "none"}${dropped.length ? `; dropped: ${dropped.join("; ")}` : ""})`);
+			this.announce(`New layout: ${layout.name ?? layout.id}${this.resolved.badge !== undefined ? " \u00b7 hold \u2302 to discard" : ""}`);
 			void this.os.notify(`${layout.name}: ${nKeys} keys${nInfo ? ` (${nInfo} live)` : ""}, ${nDials} dials · ${layout.generated?.source}${secretList.length ? ` · optional keys: ${secretList.join(", ")}` : ""}`, "ContextDeck set up");
 			return { ok: true, layout: layout.id, name: layout.name, keys: nKeys, dials: nDials, info: nInfo, source: layout.generated?.source, secrets: secretList, dropped };
 		} catch (e) {
@@ -1203,7 +1312,7 @@ export class Engine extends EventEmitter {
 		}
 	}
 
-	/** ContextDeck's own menu (hold the AI key). */
+	/** The context menu: hold the badge (or the AI key). Close sits where Home is; everything here is about this context. */
 	showDeckMenu() {
 		const r = this.resolved;
 		const l = r.layout;
@@ -1212,23 +1321,30 @@ export class Engine extends EventEmitter {
 		const close = (a: Action): Action => ({ type: "sequence", steps: [{ type: "closeOverlay" }, a] });
 		const pinned = !!this.forcedLayout;
 		const missing = [...this.missing.entries()].filter(([, m]) => m).map(([n]) => n);
+		const prev = this.history.find((h) => h.bundleId !== this.ctx.bundleId);
+		const modes = Object.keys(l.modes ?? {});
+		const mode = r.mode ?? modes[0];
+		const nextMode = modes.length > 1 ? modes.at((modes.indexOf(mode ?? "") + 1) % modes.length) : undefined;
+		const off = "#52525B";
 		this.showOverlay({
+			id: "deckmenu",
 			title: "ContextDeck",
 			keys: [
+				{ label: "Close", sub: "back to keys", icon: "x", color: "#71717A", action: { type: "closeOverlay" } },
 				target ? { label: target.update ? "Update" : "Set up", sub: target.name, icon: "wand-sparkles", color: SETUP_COLOR, action: close({ type: "setup", update: target.update }) }
 					: gen ? { label: "Rebuild", sub: gen.name ?? gen.id, icon: "wand-sparkles", color: SETUP_COLOR, action: close({ type: "setup", force: true }) }
-					: { label: "Hand-made", sub: "edit file", icon: "wand-sparkles", color: "#52525B" },
+					: { label: "Hand-made", sub: "edit file", icon: "wand-sparkles", color: off },
+				prev && this.os.activate
+					? { label: "Back", sub: prev.app, icon: "undo-2", color: SETUP_COLOR, action: close({ type: "back" }) }
+					: { label: "Back", sub: prev ? "not on this OS" : "no earlier app", icon: "undo-2", color: off },
+				{ label: pinned ? "Unpin" : "Pin", sub: pinned ? "follow apps" : "keep this", icon: pinned ? "pin-off" : "pin", color: SETUP_COLOR, action: close({ type: "layout", id: pinned ? null : l.id }) },
 				{ label: "Edit", sub: l.name ?? l.id, icon: "file-pen-line", color: SETUP_COLOR, action: close({ type: "editLayout", layout: l.id }) },
-				missing.length
-					? { label: "Add key", sub: missing[0], icon: "key-round", color: NEEDS_KEY_COLOR, action: close({ type: "secretSet", name: missing[0] }) }
+				gen ? { label: "Discard", sub: gen.name ?? gen.id, icon: "trash-2", color: "#EF4444", action: close({ type: "discard" }) }
+					: missing.length ? { label: "Add key", sub: missing[0], icon: "key-round", color: NEEDS_KEY_COLOR, action: close({ type: "secretSet", name: missing[0] }) }
+					: nextMode ? { label: "Mode", sub: `${mode} \u2192 ${nextMode}`, icon: "repeat", color: SETUP_COLOR, action: close({ type: "mode", mode: nextMode }) }
 					: { label: "Folder", sub: "all layouts", icon: "folder-open", color: SETUP_COLOR, action: close({ type: "open", target: LAYOUTS_DIR }) },
-				{ label: "App", sub: "layouts, keys, logs", icon: "app-window", color: SETUP_COLOR, action: close({ type: "ui" }) },
-				{ label: pinned ? "Unpin" : "Pin", sub: pinned ? "back to auto" : "keep this layout", icon: pinned ? "pin-off" : "pin", color: SETUP_COLOR, action: close({ type: "layout", id: pinned ? null : l.id }) },
+				{ label: "App", sub: "layouts, logs", icon: "app-window", color: SETUP_COLOR, action: close({ type: "ui" }) },
 				{ label: "AI model", sub: this.llmName, icon: "cpu", color: "#D97757", action: close({ type: "state", key: "__providers", value: true }) },
-				r.pages.length > 1
-					? { label: "Next page", sub: `${r.page + 1}/${r.pages.length}`, icon: "chevrons-right", color: "#71717A", action: close({ type: "page", page: "next" }) }
-					: { label: this.ctx.app || "No app", sub: l.id, icon: "info", color: "#71717A" },
-				{ label: "Close", icon: "x", color: "#71717A", action: { type: "closeOverlay" } },
 			],
 		});
 	}
