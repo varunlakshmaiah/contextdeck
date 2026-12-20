@@ -127,7 +127,15 @@ export function makeWinPlatform(host = new PsHost(), cmdKey: () => "ctrl" | "win
 		sendKeys,
 		typeText: async (text) => void (await host.call("type", { text }, 15_000)),
 		shell: async (cmd) => { const p = spawn("cmd.exe", ["/d", "/s", "/c", cmd], { detached: true, stdio: "ignore", windowsHide: true }); p.unref(); },
-		open: async (target) => { const p = spawn("cmd.exe", ["/d", "/c", "start", "", target], { detached: true, stdio: "ignore", windowsHide: true }); p.unref(); },
+		open: async (target) => {
+			// URLs skip cmd.exe entirely, so & in a query string is fine.
+			// shortcut: untested on real Windows here, run the e2e smoke on Windows before release.
+			if (/^https?:\/\//i.test(target)) { const p = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", target], { detached: true, stdio: "ignore", windowsHide: true }); p.unref(); return; }
+			// cmd.exe parses its arguments as a command line: & | < > ^ % " would let a target run other commands.
+			if (/[&|<>^%"\r\n]/.test(target)) throw new Error(`can't open "${target.slice(0, 60)}": contains shell characters`);
+			const p = spawn("cmd.exe", ["/d", "/c", "start", "", target], { detached: true, stdio: "ignore", windowsHide: true });
+			p.unref();
+		},
 		runScript: async (script, lang = "powershell", timeoutMs = 30_000) => {
 			if (lang !== "powershell") throw new Error(`${lang} scripts aren't available on Windows (use powershell)`);
 			return s(await host.call("script", { script }, timeoutMs));

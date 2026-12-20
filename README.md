@@ -275,7 +275,7 @@ Layouts declare the secrets they use. Key values are never written to any file.
 
 - **Missing keys:** a key whose secret isn't stored yet shows **needs NAME**. Press it to get a hidden prompt, and the value goes straight into your credential store. You can also run `deck secret set NAME` or use the app.
 - **Host binding:** a secret is only sent to its declared `hosts`. A layout, or a model that wrote one, can't send your key anywhere else.
-- **Provider keys:** an `<PROVIDER>_API_KEY` name also finds the LLM provider key you already stored. For example, `OPENROUTER_API_KEY` finds the `openrouter` key.
+- **Provider keys:** an `<PROVIDER>_API_KEY` name also finds the LLM provider key you already stored. For example, `OPENROUTER_API_KEY` finds the `openrouter` key. ✨ Set up drops any layout that would send such a key to a host other than that provider's own API.
 - **Overview:** `deck secret list` shows every declared secret, where it's used, and whether it's stored. It never shows values.
 
 **Built-in examples:**
