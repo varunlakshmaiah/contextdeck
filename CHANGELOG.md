@@ -4,17 +4,22 @@ All notable changes to ContextDeck. Versions follow the plugin manifest (`0.5.1`
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-20
+
 ### Security
 - Secrets need your approval per host: the first send of a secret to a host asks **Allow / Deny** on the deck, and an Allow is remembered in `~/.contextdeck/secret-hosts.json`.
 - ✨ Set up drops layouts that would send an LLM provider key to anything but that provider's API, and only accepts web URLs or plain app names for `open`.
 - `open` can no longer run shell commands through its target on Windows and Linux.
 - An API key in an environment variable now wins over the credential store.
+- The local API closes the connection when a request body passes 2 MB.
 
 ### Added
 - Standard repository files: MIT license, contributing guide, security policy, code of conduct, issue and pull request templates, CI and Dependabot.
 
 ### Changed
-- Bundled profiles build reproducibly: rebuilding gives byte-identical files.
+- Built profiles and the browser extension copies inside the plugin folder are no longer tracked in git: `npm run build` creates them.
+- Dependency updates: `@elgato/streamdeck` 3.0.6, rollup 5, and current dev tooling; CI uses `actions/checkout` and `actions/setup-node` v7.
+- The MCP bridge reports the plugin's real version.
 
 ## [0.5.1] - 2026-10-24
 
@@ -82,7 +87,8 @@ Before this public repository existed.
 - Any LLM provider.
 - Local API, CLI and MCP bridge.
 
-[Unreleased]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/varunlakshmaiah/contextdeck/releases/tag/v0.5.1
 [0.5.0]: https://github.com/varunlakshmaiah/contextdeck/commit/1b63624
 [0.4.0]: https://github.com/varunlakshmaiah/contextdeck/commit/b58cda9

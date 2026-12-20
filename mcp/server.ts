@@ -69,7 +69,7 @@ Action: {type:"keys",keys:"cmd+shift+4"} (space-separated sequence ok) | {type:"
 CROSS-PLATFORM: chords use cmd/ctrl/alt/shift/win; "mod" = cmd on macOS, ctrl elsewhere; "cmd" on Windows/Linux becomes ctrl (settings.cmdKey). Any action may carry "on": {"win": {…action}, "linux": {…action}} replacements, and info specs "on": {"win": {source…}}.
 Strings support {{state.x}}, {{ctx.app}}, {{ctx.url}}, {{mode}}, {{llm}}. State keys are dotted lowercase (agent.status); secrets UPPER_SNAKE (SERVICE_API_KEY, SERVICE_TOKEN, SERVICE_URL).`;
 
-const server = new McpServer({ name: "contextdeck", version: "0.5.0" });
+const server = new McpServer({ name: "contextdeck", version: "0.5.2" });
 
 server.registerTool("deck_status", {
 	description: "What the Stream Deck+ is showing right now: active layout and mode, the frontmost app/URL it detected, flags, state values, and key labels.",

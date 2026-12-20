@@ -1,6 +1,6 @@
 {
   "name": "contextdeck",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "description": "Context-aware Stream Deck plugin: keys and dials redraw for the app and website in front, set themselves up with AI, and work on macOS, Windows and Linux (OpenDeck).",
