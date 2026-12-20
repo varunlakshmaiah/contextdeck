@@ -4,6 +4,11 @@ All notable changes to ContextDeck. Versions follow the plugin manifest (`0.5.1`
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### Added
+- **Command-line tools get their own layouts.** The tool running in the front terminal tab (Claude Code, Codex, vim…) is detected on macOS and Linux and becomes the terminal's sub-context; ✨ Set up generates `sub.cli.<command>` for it, with slash-command keys (`/compact`). Only single `/word` commands can be generated, so typed text can't become a shell command.
+
 ## [0.5.2] - 2026-12-20
 
 ### Security
@@ -87,7 +92,8 @@ Before this public repository existed.
 - Any LLM provider.
 - Local API, CLI and MCP bridge.
 
-[Unreleased]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/varunlakshmaiah/contextdeck/releases/tag/v0.5.1
 [0.5.0]: https://github.com/varunlakshmaiah/contextdeck/commit/1b63624

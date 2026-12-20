@@ -50,7 +50,7 @@ const wrap = <A>(fn: (a: A) => Promise<unknown>) => async (a: A) => {
 };
 
 const LAYOUT_DOC = `APP IDS: macOS bundle id (com.google.Chrome), Windows exe name lowercase (chrome.exe), Linux WM_CLASS/app id lowercase (google-chrome). One layout can list all three in match.bundleId.
-NAMING: ids are system | app.<bundleId> (or app.<group>) | site.<host> | sub.<bundleId>.<name> | takeover.<name>; set "level" to system|app|sub|takeover. Files land in ~/.contextdeck/layouts/{system,apps,sites,takeovers}/<id>.json.
+NAMING: ids are system | app.<bundleId> (or app.<group>) | site.<host> | sub.<bundleId>.<name> | sub.cli.<command> (a CLI in the front terminal; match {sub: "<command>"}) | takeover.<name>; set "level" to system|app|sub|takeover. Files land in ~/.contextdeck/layouts/{system,apps,sites,takeovers}/<id>.json.
 LEVELS: the deck shows system (AI key, volume) + app (the app in front, e.g. browser tab ops) + sub (the site/tab or window inside it). Sub layouts must NOT repeat app-level actions.
 Layouts are written for the Stream Deck + (8 keys, 4 dials); other decks (Mini, MK.2, XL, Neo, Studio, + XL, Mobile) re-flow them automatically, and bigger decks also show the extra pages on page 1. Page 1 on the + mixes them (sub keys 0-3, app keys 4-6, system key 7; dials sub 0-1, app 2, system 3); each layout also gets its own full page; "pages": [{name, keys, dials}] adds more.
 Layout JSON: { id, level, name?, color? (hex, also the top stripe of its keys), priority?, match?: { bundleId?, app?, url?, title?, sub? (globs, * wildcard, or "/regex/i"), time?: ["HH:MM","HH:MM"], days?, flags?, notFlags?, os?: "mac"|"win"|"linux" },
@@ -69,7 +69,7 @@ Action: {type:"keys",keys:"cmd+shift+4"} (space-separated sequence ok) | {type:"
 CROSS-PLATFORM: chords use cmd/ctrl/alt/shift/win; "mod" = cmd on macOS, ctrl elsewhere; "cmd" on Windows/Linux becomes ctrl (settings.cmdKey). Any action may carry "on": {"win": {…action}, "linux": {…action}} replacements, and info specs "on": {"win": {source…}}.
 Strings support {{state.x}}, {{ctx.app}}, {{ctx.url}}, {{mode}}, {{llm}}. State keys are dotted lowercase (agent.status); secrets UPPER_SNAKE (SERVICE_API_KEY, SERVICE_TOKEN, SERVICE_URL).`;
 
-const server = new McpServer({ name: "contextdeck", version: "0.5.2" });
+const server = new McpServer({ name: "contextdeck", version: "0.6.0" });
 
 server.registerTool("deck_status", {
 	description: "What the Stream Deck+ is showing right now: active layout and mode, the frontmost app/URL it detected, flags, state values, and key labels.",

@@ -9,7 +9,8 @@ import { loadIcons, renderDial, renderKey, toDataUrl } from "./render";
 import { digestPrompt, fetchPage, queriesFor, rankHits, search, type Digest, type Platform, type SearchHit } from "./research";
 import { KEY_COUNT, PLUS, isNative, levelOf, normalize, pick, resolve, template, type Geometry } from "./resolve";
 import { keychainStore, MissingSecretError, withSecrets, type SecretStore } from "./secrets";
-import { ICON_HINTS, buildPrompt, extractJson, planToLayout, targetForApp, targetForSite, type SetupTarget } from "./setup";
+import { ICON_HINTS, buildPrompt, extractJson, planToLayout, targetForApp, targetForCli, targetForSite, type SetupTarget } from "./setup";
+import { TERMINALS } from "./platform/cli";
 import type { Action, Config, Context, DialDef, InfoSpec, KeyDef, LayoutDef, LlmAction, OverlaySpec, Resolved, SecretDecl } from "./types";
 
 /** Minimal surface of the SDK action objects the engine needs (keeps the engine testable without Stream Deck). */
@@ -41,7 +42,8 @@ const DEFAULT_BG = "#111113";
 const SETUP_COLOR = "#A78BFA";
 const NEEDS_KEY_COLOR = "#FBBF24";
 /** Never offer setup for these (system UI, the deck itself, search engines). */
-const SETUP_IGNORE = ["com.apple.finder", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver", "com.apple.Spotlight", "com.apple.controlcenter", "com.apple.notificationcenterui", "com.elgato.StreamDeck", "com.apple.ScreenSaver.Engine", "com.apple.SecurityAgent", "com.apple.UserNotificationCenter",
+// CLIs: ssh/tmux/screen/mosh hide the real tool running inside them.
+const SETUP_IGNORE = ["ssh", "tmux", "screen", "mosh", "com.apple.finder", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver", "com.apple.Spotlight", "com.apple.controlcenter", "com.apple.notificationcenterui", "com.elgato.StreamDeck", "com.apple.ScreenSaver.Engine", "com.apple.SecurityAgent", "com.apple.UserNotificationCenter",
 	"explorer.exe", "searchhost.exe", "searchapp.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "lockapp.exe", "streamdeck.exe", "applicationframehost.exe", "gnome-shell", "plasmashell", "opendeck", "xfdesktop", "nautilus-desktop",
 	"google.com", "search.brave.com", "bing.com", "duckduckgo.com", "perplexity.ai", "localhost"];
 const NON_WEB = /^(newtab|about|chrome|edge|brave|arc|file|data|blob|devtools|chrome-extension)/i;
@@ -216,6 +218,7 @@ export class Engine extends EventEmitter {
 	/** The OS adapter (swap with setPlatform() in tests). */
 	get os(): OsPlatform { return platform(); }
 	get browsers(): string[] { return [...this.os.browsers, ...(this.settings.browsers ?? [])]; }
+	get terminals(): string[] { return [...TERMINALS, ...(this.settings.terminals ?? [])]; }
 	get settings() { return this.config.settings ?? {}; }
 	get accent() { return this.settings.accent ?? DEFAULT_ACCENT; }
 	get bg() { return this.settings.background ?? DEFAULT_BG; }
@@ -340,13 +343,16 @@ export class Engine extends EventEmitter {
 			// Native app: run its layout's probe (if any) to read the sub-context.
 			const appLayout = pick(normalize(this.config).layouts, { ...this.ctx, bundleId: front.bundleId, app: front.app, url: "", title: "", sub: "" }, "app");
 			const probe = appLayout?.probe;
-			if (probe || this.needsTitle) {
+			const cliHere = !probe && this.terminals.includes(front.bundleId) && !!this.os.frontCli;
+			if (probe || this.needsTitle || cliHere) {
 				const due = front.bundleId !== this.ctx.bundleId || (this.probeAt.get(front.bundleId) ?? 0) + (probe?.every ?? 1.5) * 1000 <= Date.now();
 				if (due) {
 					this.probeAt.set(front.bundleId, Date.now());
 					if (probe?.type === "applescript" || probe?.type === "script") sub = (await this.os.runScript(probe.script, probe.type === "script" ? probe.lang : "applescript", 2500).catch(() => "")).slice(0, 200);
 					if (probe?.type === "windowTitle" || this.needsTitle) title = await this.os.windowTitle().catch(() => "");
 					if (probe?.type === "windowTitle") sub = title;
+					// The CLI in the front tab is the terminal's sub-context ("claude", "codex"), like a browser's site.
+					if (cliHere) sub = (await this.os.frontCli!(front).catch(() => undefined)) ?? "";
 				} else { sub = this.ctx.sub; title = this.ctx.title; }
 			}
 		}
@@ -916,6 +922,10 @@ export class Engine extends EventEmitter {
 			const t = targetForSite(bundleId, url);
 			return t && !ignore.has(t.host!) ? t : undefined;
 		}
+		if (this.terminals.includes(bundleId) && this.ctx.sub) {
+			if (this.isSpecific(r.levels.sub) || ignore.has(this.ctx.sub)) return undefined;
+			return targetForCli(bundleId, this.ctx.sub);
+		}
 		const appL = r.levels.app;
 		if (this.isSpecific(appL)) {
 			const installed = this.versions.get(bundleId);
@@ -992,6 +1002,7 @@ export class Engine extends EventEmitter {
 				const g = generatedHere.generated!;
 				target = g.host
 					? { kind: "site", id: `site.${g.host}`, name: g.host, bundleId: this.ctx.bundleId, host: g.host }
+					: g.cli ? targetForCli(this.ctx.bundleId, g.cli)
 					: targetForApp(g.bundleId ?? this.ctx.bundleId, g.app ?? this.ctx.app);
 				if (opts.update) existing = generatedHere;
 				if (generatedHere.id !== target.id) target.legacyId = generatedHere.id;

@@ -65,7 +65,7 @@ Save any file and the deck reloads instantly. An emptied file means that layout 
 | Thing | Convention | Examples |
 |---|---|---|
 | App id | macOS bundle id · Windows exe name · Linux WM_CLASS (lowercase, except bundle ids) | `com.google.Chrome`, `chrome.exe`, `google-chrome` |
-| Layout id | `system` · `app.<appId>` · `app.<group>` · `site.<host>` · `sub.<appId>.<name>` · `takeover.<name>` | `app.com.figma.Desktop`, `app.browsers`, `site.studio.youtube.com` |
+| Layout id | `system` · `app.<appId>` · `app.<group>` · `site.<host>` · `sub.<appId>.<name>` · `sub.cli.<command>` · `takeover.<name>` | `app.com.figma.Desktop`, `app.browsers`, `site.studio.youtube.com`, `sub.cli.claude` |
 | File | `layouts/<level folder>/<id>.json` | `layouts/sites/site.linear.app.json` |
 | Secret | UPPER_SNAKE `<SERVICE>_<KIND>`, where KIND is `API_KEY`, `TOKEN`, `URL` or `SECRET` | `GITHUB_TOKEN`, `YOUTUBE_API_KEY`, `HOME_ASSISTANT_URL` |
 | Secret use | `{{secret.NAME}}` in an http action or info source | `"Authorization": "Bearer {{secret.GITHUB_TOKEN}}"` |
@@ -185,9 +185,9 @@ A key can trigger any action from your other Stream Deck plugins, such as OBS, H
 
 The app's **Stream Deck plugins** section lists the available tools and copies the action for you. You can also run `deck elgato` to list them and `deck elgato <tool> key=value` to run one. ContextDeck starts `npx -y @elgato/mcp-server@latest` the first time it's needed; set `settings.elgato.command` to use your own install. This isn't available on Linux.
 
-## ✨ Set up (any app or site)
+## ✨ Set up (any app, site or CLI)
 
-When an app or site has no layout of its own, key 7 shows **✨ Set up**. For a website, this only happens under the generic Browser layout. Pressing it runs these steps:
+When an app, site or command-line tool has no layout of its own, key 7 shows **✨ Set up**. For a website, this only happens under the generic Browser layout. Pressing it runs these steps:
 
 1. **Platform:** collects the macOS version, chip, keyboard layout, locale and the app's exact version.
 2. **Menus** (native apps): reads the real menu bar with every shortcut. These items count as *verified*.
@@ -198,7 +198,7 @@ When an app or site has no layout of its own, key 7 shows **✨ Set up**. For a 
    - shortcuts known only from the model's memory are tagged *knowledge*, or dropped when `research.allowKnowledge` is false;
    - info sources must be read-only, and each is test-run once (failures are dropped);
    - every secret must be declared together with its API hosts.
-6. **Save:** writes `layouts/apps/app.<bundleId>.json` or `layouts/sites/site.<host>.json` and switches to it.
+6. **Save:** writes `layouts/apps/app.<bundleId>.json`, `layouts/sites/site.<host>.json` or `layouts/subs/sub.cli.<command>.json` and switches to it.
 
 Every generated key records `meta.confidence` (`verified`, `documented` or `knowledge`) and `meta.source`, the URL it came from.
 
@@ -217,7 +217,13 @@ Every generated key records `meta.confidence` (`verified`, `documented` or `know
 
 `maxResults` and `fetchPages` set how many search results to consider and how many pages to read in full.
 
-`"autoSetup": "auto"` sets up any new app or site after it has been in front for 4 seconds, once per app. `setupIgnore` lists apps or sites to skip.
+`"autoSetup": "auto"` sets up any new app, site or CLI after it has been in front for 4 seconds, once per app. `setupIgnore` lists apps, sites or commands to skip.
+
+**Command-line tools.** In a terminal, the tool running in the front tab (Claude Code, Codex, vim, htop…) is the sub-context, the way a site is in a browser. Its layout, `sub.cli.<command>` (e.g. `sub.cli.claude`), sits on top of the Terminal layout, so Approve, Deny and Interrupt stay, and one layout serves every terminal app. ✨ Set up researches the tool's slash commands and in-app shortcuts. A key can run a slash command (`/compact`, then return); only a single `/word` is accepted, so nothing typed can become a shell command if the tool has exited.
+
+- **How it's detected:** Terminal and iTerm2 report the active tab; other terminals (Ghostty, Kitty, WezTerm, Alacritty, Warp…) are read from their process tree, with the window title breaking a tie between tabs. The outermost non-shell program counts, so Claude Code running `npm test` is still `claude`, and `node …/codex.js` is `codex`.
+- **Where:** macOS and Linux. Windows keeps the plain Terminal layout for now.
+- **Skipped:** shells, and `ssh`, `tmux`, `screen` and `mosh` (the real tool runs hidden inside them). `settings.terminals` adds terminal app ids.
 
 ## Info keys (live, read-only values)
 

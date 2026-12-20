@@ -6,6 +6,7 @@ import { parseChord, parseSequence, resolveMods } from "./chords";
 import { MAC_KEY_CODES } from "./mac-keys";
 import { errText, run } from "./run";
 import type { Front, Platform, PlatformFacts } from "./types";
+import { foregroundCli, parsePs } from "./cli";
 
 export { run } from "./run";
 export const KEY_CODES = MAC_KEY_CODES;
@@ -335,6 +336,21 @@ export async function facts(bundleId?: string): Promise<PlatformFacts> {
 	return { os: `macOS ${ver || "?"}`, arch: arch || "?", keyboard, locale: Intl.DateTimeFormat().resolvedOptions().locale, appVersion: bundleId ? (await appVersionOf(bundleId)) || undefined : undefined };
 }
 
+// ---------- the CLI in the front terminal ----------
+/** Terminal and iTerm2 name the active tab's tty; other terminals: everything under the app's pid, window title as tie-break. */
+async function frontCli(front: Front): Promise<string | undefined> {
+	const ttyScript = front.bundleId === "com.apple.Terminal" ? 'tell application "Terminal" to get tty of selected tab of front window'
+		: front.bundleId === "com.googlecode.iterm2" ? 'tell application "iTerm2" to get tty of current session of current window' : "";
+	const tty = ttyScript ? await osascript(ttyScript, 1500).catch(() => "") : "";
+	let pid: number | undefined, title = "";
+	if (!tty) {
+		pid = Number(/"?pid"?\s*=\s*(\d+)/.exec(await run("/bin/sh", ["-c", '/usr/bin/lsappinfo info -only pid "$(/usr/bin/lsappinfo front)"'], { timeout: 1500 }))?.[1]) || undefined;
+		title = await windowTitle().catch(() => "");
+	}
+	const ps = await run("/bin/ps", ["-A", "-o", "pid=,ppid=,tty=,stat=,args="], { timeout: 2000 });
+	return foregroundCli(parsePs(ps), { tty: tty || undefined, pid, title });
+}
+
 // ---------- the adapter ----------
 export const macPlatform: Platform = {
 	id: "mac",
@@ -347,6 +363,7 @@ export const macPlatform: Platform = {
 		gh: ["api", "pr", "issue", "run", "status"], git: ["status", "log", "rev-parse", "branch", "-C"],
 	},
 	frontmost,
+	frontCli,
 	browserTab,
 	windowTitle,
 	readWindowText,

@@ -173,7 +173,7 @@ export interface LayoutDef extends ModeDef {
 	generic?: boolean;              // a catch-all (e.g. Browser): apps/sites under it can still be auto-configured
 	generated?: {
 		at: string; model: string; source: "menus" | "knowledge" | "research";
-		app?: string; bundleId?: string; host?: string; appVersion?: string; platform?: string; sources?: string[];
+		app?: string; bundleId?: string; host?: string; cli?: string; appVersion?: string; platform?: string; sources?: string[];
 	};
 }
 
@@ -204,6 +204,7 @@ export interface Settings extends LlmSettings {
 	holdMs?: number;
 	apiPort?: number;
 	browsers?: string[];                  // extra app ids to treat as browsers
+	terminals?: string[];                 // extra app ids to treat as terminals (their front CLI = the sub-context)
 	swipeRecenter?: boolean;              // after a swipe, jump back to the middle Stream Deck page (default true)
 	cmdKey?: "ctrl" | "win";              // Windows/Linux: what "cmd" in layouts means (default ctrl; "mod" is always cmd on macOS, ctrl elsewhere)
 	autoSetup?: "key" | "auto" | "off";   // key = show a "Set up" key on unconfigured apps (default); auto = configure on first open
