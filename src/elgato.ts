@@ -42,7 +42,7 @@ export class ElgatoBridge {
 			const { command, args } = elgatoCommand(this.settings(), this.os);
 			const transport = new StdioClientTransport({ command, args, stderr: "pipe" });
 			transport.stderr?.on("data", (d) => this.log(`elgato-mcp: ${String(d).trim().slice(0, 300)}`));
-			const c = new Client({ name: "contextdeck", version: "0.6.0" });
+			const c = new Client({ name: "contextdeck", version: "0.7.0" });
 			transport.onclose = () => { this.client = undefined; this.tools = undefined; };
 			try {
 				await c.connect(transport);

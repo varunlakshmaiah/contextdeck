@@ -4,9 +4,10 @@ All notable changes to ContextDeck. Versions follow the plugin manifest (`0.5.1`
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
 ### Changed
 - **Calm switching.** The deck no longer changes under your hand: a new context must stay in front for 0.4 s (`settleMs`), switches wait until 1.5 s after your last press, turn or touch and while a key is held (`freezeMs`), and presses in the first 0.3 s after an automatic switch are ignored (`inputGuardMs`).
-
 - **A fixed frame.** Key 1 is the context badge: it names where you are, tap = Home, hold = context menu. Each layer owns its keys (inside on the top row, app keys from key 5, AI key on key 8, volume on dial 4), so app keys no longer move when a site or CLI comes and goes.
 - **Colour means layer:** key stripes are orange (inside), blue (app), grey (system), amber (takeover); the layout's colour moves to the badge.
 - **Compact pages:** Smart, More, System (`settings.pages: "full"` for the old page per level).
@@ -108,7 +109,8 @@ Before this public repository existed.
 - Any LLM provider.
 - Local API, CLI and MCP bridge.
 
-[Unreleased]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/varunlakshmaiah/contextdeck/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/varunlakshmaiah/contextdeck/releases/tag/v0.5.1
