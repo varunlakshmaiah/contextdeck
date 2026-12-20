@@ -62,6 +62,9 @@ const researchFile = (key: string) => join(RESEARCH_DIR, `${key.replace(/[^\w.@-
 engine.deps.loadResearch = (key) => { try { return JSON.parse(readFileSync(researchFile(key), "utf8")); } catch { return undefined; } };
 engine.deps.saveResearch = (key, d) => { try { mkdirSync(RESEARCH_DIR, { recursive: true }); writeFileSync(researchFile(key), JSON.stringify(d, null, 2)); } catch { /* ignore */ } };
 engine.deps.saveSetupState = (st) => { try { writeFileSync(SETUP_STATE, JSON.stringify(st, null, 2)); } catch { /* ignore */ } };
+const SECRET_HOSTS = join(HOME_DIR, "secret-hosts.json");
+try { engine.secretHosts = JSON.parse(readFileSync(SECRET_HOSTS, "utf8")); } catch { /* none allowed yet */ }
+engine.deps.saveSecretHosts = (h) => { try { writeFileSync(SECRET_HOSTS, JSON.stringify(h, null, 2)); } catch { /* ignore */ } };
 load();
 watchConfig(() => { engine.log("config/layouts changed, reloading"); load(); });
 

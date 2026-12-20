@@ -63,15 +63,26 @@ export function resolveProvider(s: LlmSettings, id: string): Resolved | undefine
 	return { id, def: def as Resolved["def"] };
 }
 
-export const providerName = (s: LlmSettings, id: string) => resolveProvider(s, id)?.def.name ?? id;
+/** <ID>_API_KEY → the provider's API host. Secrets with these names resolve to stored LLM keys (see secrets.ts). */
+export function providerKeyHosts(s: LlmSettings): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const id of new Set([...Object.keys(PRESETS), ...Object.keys(s.providers ?? {})])) {
+		const base = resolveProvider(s, id)?.def.baseUrl;
+		try { if (base) out[`${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`] = new URL(base).hostname; } catch { /* bad baseUrl */ }
+	}
+	return out;
+}
+
+export const providerName =(s: LlmSettings, id: string) => resolveProvider(s, id)?.def.name ?? id;
 
 async function apiKey(p: Resolved): Promise<string | undefined> {
 	if (p.def.noKey) return undefined;
 	const account = p.def.keychain ?? p.id;
-	const fromKeychain = await platform().secretGet(account);
-	if (fromKeychain) return fromKeychain;
+	// The env var wins: it's the explicit, per-process choice (and keeps tests off the real credential store).
 	const env = p.def.apiKeyEnv ?? `${p.id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
 	if (process.env[env]) return process.env[env];
+	const fromKeychain = await platform().secretGet(account);
+	if (fromKeychain) return fromKeychain;
 	throw new Error(`No API key for ${p.def.name ?? p.id}. Run: ~/.contextdeck/deck secret set ${account}  (or set ${env})`);
 }
 

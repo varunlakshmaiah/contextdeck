@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { normalize } from "node:path";
 import { platform } from "./platform";
 import { run } from "./platform/run";
-import { withSecrets, type SecretStore } from "./secrets";
+import { withSecrets, type ApproveHost, type SecretStore } from "./secrets";
 import type { InfoSource, InfoSpec, SecretDecl } from "./types";
 
 export interface InfoResult { value: unknown; text: string; progress?: number; color?: string; error?: string; at: number }
@@ -17,6 +17,7 @@ export interface InfoContext {
 	secrets: SecretStore;
 	decls: Record<string, SecretDecl>;
 	fetchImpl?: typeof fetch;
+	approve?: ApproveHost;
 }
 
 // ---------- safety: what auto-generated layouts may use without review ----------
@@ -60,7 +61,7 @@ export async function fetchSource(src: InfoSource, ic: InfoContext): Promise<unk
 		case "state": return ic.state[src.key];
 		case "file": return parseMaybeJson(await readFile(src.path.replace(/^~/, homedir()), "utf8"));
 		case "http": {
-			const req = await withSecrets({ url: src.url, headers: src.headers ?? {} }, src.url, ic.decls, ic.secrets);
+			const req = await withSecrets({ url: src.url, headers: src.headers ?? {} }, src.url, ic.decls, ic.secrets, ic.approve);
 			const res = await (ic.fetchImpl ?? fetch)(req.url, { headers: req.headers, signal: AbortSignal.timeout(10_000) });
 			const body = await res.text();
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
