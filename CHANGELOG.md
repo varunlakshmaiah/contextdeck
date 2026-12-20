@@ -4,6 +4,9 @@ All notable changes to ContextDeck. Versions follow the plugin manifest (`0.5.1`
 
 ## [Unreleased]
 
+### Added
+- **Command-line tools get their own layouts.** The tool running in the front terminal tab (Claude Code, Codex, vim…) is detected on macOS and Linux and becomes the terminal's sub-context; ✨ Set up generates `sub.cli.<command>` for it, with slash-command keys (`/compact`). Only single `/word` commands can be generated, so typed text can't become a shell command.
+
 ## [0.5.2] - 2026-12-20
 
 ### Security

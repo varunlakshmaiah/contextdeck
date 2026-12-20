@@ -15,6 +15,7 @@ import { composeSmart, glob, inTime, levelOf, resolve, template, zonesFor, DEFAU
 import { deviceOf } from "../src/hosts/elgato/actions";
 import { memoryStore, MissingSecretError, withSecrets } from "../src/secrets";
 import { buildPrompt, chordKey, planToLayout, targetForApp, targetForSite } from "../src/setup";
+import { cliName, foregroundCli, parsePs } from "../src/platform/cli";
 import type { Action, Config, Context, LayoutDef } from "../src/types";
 import { setPlatform } from "../src/platform";
 import { parseChord } from "../src/platform/chords";
@@ -679,4 +680,80 @@ test("bundled profiles: V3 zip, every key and dial filled, pages numbered, regis
 	});
 	const manifest = JSON.parse(readFileSync("com.var.contextdeck.sdPlugin/manifest.json", "utf8"));
 	assert.ok(manifest.Profiles.some((p: { Name: string; DeviceType: number }) => p.Name === "profiles/contextdeck-plus" && p.DeviceType === 7));
+});
+
+// ---------------- CLI in the front terminal ----------------
+
+test("cli: names the tool in front, outermost non-shell, by tty or terminal pid", () => {
+	assert.equal(cliName("/opt/homebrew/bin/claude --resume"), "claude");
+	assert.equal(cliName("node /usr/local/lib/node_modules/@openai/codex/bin/codex.js"), "codex");
+	assert.equal(cliName("npx -y @scope/tool --x"), "tool");
+	assert.equal(cliName("python3 -u manage.py runserver"), "manage");
+	assert.equal(cliName("-zsh"), undefined);
+	assert.equal(cliName("node"), "node");
+
+	// Real shape: login → zsh → claude (foreground) → its own helpers.
+	const tab = parsePs([
+		" 7524 52640 ttys000  Ss   /usr/bin/login -flp var /bin/bash --noprofile --norc -c exec -l /bin/zsh",
+		" 7525  7524 ttys000  S    -/bin/zsh",
+		" 7802  7525 ttys000  S+   claude",
+		" 7858  7802 ttys000  S+   /Users/var/runtime/bin/node /Users/var/.october/bus.js",
+		"38517  7802 ttys000  S+   caffeinate -i -t 300",
+		" 9001  7802 ttys000  S+   bash -c npm test",
+		" 9002  9001 ttys000  S+   npm test",
+		"  900   800 ttys001  Ss+  -zsh",
+		"  950     1 ??       Ss   /Users/var/.codex/bin/codex app-server daemon",
+	].join("\n"));
+	assert.equal(foregroundCli(tab, { tty: "/dev/ttys000" }), "claude", "helpers and Claude's own commands don't count");
+	assert.equal(foregroundCli(tab, { tty: "ttys001" }), undefined, "idle shell");
+	assert.equal(foregroundCli(tab, {}), undefined);
+
+	// No tty API (Ghostty, Kitty…): everything under the terminal's pid; the title breaks a tie between tabs.
+	const term = parsePs([
+		"  500     1 ??       S    /Applications/Ghostty.app/Contents/MacOS/ghostty",
+		"  510   500 ttys002  Ss   -zsh",
+		"  511   510 ttys002  S+   node /opt/homebrew/bin/codex",
+		"  512   511 ttys002  S+   /opt/homebrew/lib/codex/codex-aarch64",
+		"  520   500 ttys003  Ss   -zsh",
+		"  521   520 ttys003  S+   vim notes.md",
+	].join("\n"));
+	assert.equal(foregroundCli(term, { pid: 500, title: "✳ codex — ~/proj" }), "codex");
+	assert.equal(foregroundCli(term, { pid: 500, title: "zsh" }), undefined, "two tools, title doesn't say which");
+	assert.equal(foregroundCli(term.filter((r) => r.tty !== "ttys003"), { pid: 500 }), "codex");
+});
+
+test("engine: ✨ Set up for the CLI in the front terminal (sub.cli.<name>), slash commands checked", async () => {
+	const { e, written } = rig();
+	e.deps.ask = async () => JSON.stringify({
+		name: "Claude Code", color: "#D97757",
+		keys: [
+			{ label: "Compact", icon: "minimize-2", slash: "/compact" },
+			{ label: "Mode", sub: "⇧⇥", keys: "shift+tab" },
+			{ label: "Wipe", slash: "/x; rm -rf ~" },
+			{ label: "Shell", slash: "rm -rf ~" },
+			{ label: "Nested", slash: "/bin/sh" },
+		],
+	});
+	e.updateContext({ bundleId: "com.mitchellh.ghostty", app: "Ghostty", sub: "claude" });
+	assert.equal(e.setupTargetFor(e.resolved)?.id, "sub.cli.claude");
+	const r = await e.runSetup({ index: -1 });
+	assert.ok(r.ok, r.error);
+	const l = written.at(-1)!;
+	assert.equal(l.id, "sub.cli.claude");
+	assert.equal(l.level, "sub");
+	assert.equal(l.match?.sub, "claude");
+	assert.ok((l.match?.bundleId as string[]).includes("com.apple.Terminal") && (l.match?.bundleId as string[]).includes("com.mitchellh.ghostty"));
+	assert.equal(l.generated?.cli, "claude");
+	assert.deepEqual(l.keys?.map((k) => k?.label), ["Compact", "Mode"]);
+	assert.deepEqual(l.keys?.[0]?.action, { type: "sequence", steps: [{ type: "type", text: "/compact" }, { type: "keys", keys: "return" }], delayMs: 150 });
+	assert.ok(r.dropped?.filter((d) => d.includes("bad slash command")).length === 3, String(r.dropped));
+	assert.deepEqual(validate({ layouts: [l] }), []);
+
+	// Now it exists: no more Set up for claude; a different tool in the same terminal gets its own.
+	assert.equal(e.setupTargetFor(e.resolved), undefined);
+	e.updateContext({ sub: "codex" });
+	assert.equal(e.setupTargetFor(e.resolved)?.id, "sub.cli.codex");
+	// At a shell prompt (no CLI) there's nothing CLI-specific to set up.
+	e.updateContext({ sub: "" });
+	assert.notEqual(e.setupTargetFor(e.resolved)?.kind, "cli");
 });

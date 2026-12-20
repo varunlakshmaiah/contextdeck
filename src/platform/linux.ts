@@ -15,6 +15,7 @@ import { parseSequence, resolveMods, type Chord } from "./chords";
 import { copyViaClipboard, stripBrowserSuffix } from "./common";
 import { errText, run } from "./run";
 import { Unsupported, type Front, type Platform, type PlatformFacts } from "./types";
+import { foregroundCli, parsePs } from "./cli";
 
 const XDO_KEYS: Record<string, string> = {
 	return: "Return", enter: "KP_Enter", tab: "Tab", space: "space", delete: "BackSpace", backspace: "BackSpace", fwddelete: "Delete", esc: "Escape", escape: "Escape",
@@ -118,6 +119,7 @@ export function makeLinuxPlatform(cmdKey: () => "ctrl" | "win" = () => "ctrl"): 
 		browsers: ["google-chrome", "chromium", "chromium-browser", "brave-browser", "firefox", "firefox-esr", "microsoft-edge", "vivaldi-stable", "opera", "zen", "librewolf"],
 		commandAllowlist: { "/usr/bin/upower": ["-i", "-e"], "/usr/bin/acpi": "any", "/usr/bin/df": "any", "/usr/bin/uptime": "any", gh: ["api", "pr", "issue", "run", "status"], git: ["status", "log", "rev-parse", "branch", "-C"] },
 		frontmost,
+		frontCli: async (front) => front.pid ? foregroundCli(parsePs(await run("ps", ["-A", "-o", "pid=,ppid=,tty=,stat=,args="], { timeout: 2000 })), { pid: front.pid, title: lastTitle }) : undefined,
 		browserTab: async () => ({ url: "", title: stripBrowserSuffix(lastTitle) }),
 		windowTitle: async () => lastTitle,
 		readWindowText: async () => { throw new Unsupported("Reading on-screen text", "Linux"); },

@@ -106,16 +106,17 @@ export async function fetchPage(url: string, fetchImpl: typeof fetch = fetch): P
 	return type.includes("html") ? htmlToText(body) : body.slice(0, 12_000);
 }
 
-export function queriesFor(name: string, kind: "app" | "site", p: Platform, host?: string): string[] {
+export function queriesFor(name: string, kind: "app" | "site" | "cli", p: Platform, host?: string): string[] {
 	const v = p.appVersion ? ` ${p.appVersion.split(".").slice(0, 2).join(".")}` : "";
+	if (kind === "cli") return [`${name} CLI slash commands keyboard shortcuts`, `${name} command line interactive mode shortcuts`];
 	return kind === "site"
 		? [`${host} keyboard shortcuts`, `${host} API status usage endpoint`]
 		: [`${name}${v} keyboard shortcuts mac`, `${name} API OR scripting OR AppleScript status`];
 }
 
-export function digestPrompt(name: string, kind: "app" | "site", p: Platform, docs: { url: string; text: string }[]): { system: string; prompt: string } {
+export function digestPrompt(name: string, kind: "app" | "site" | "cli", p: Platform, docs: { url: string; text: string }[]): { system: string; prompt: string } {
 	const system = "You extract facts from documentation for a Stream Deck layout generator. Return ONLY a JSON object. Never invent shortcuts; only report what the documents state.";
-	const prompt = `Target: ${kind === "site" ? `website ${name}` : `macOS app "${name}"${p.appVersion ? ` version ${p.appVersion}` : ""}`}.
+	const prompt = `Target: ${kind === "cli" ? `the interactive command-line tool "${name}" running in a terminal. Its slash commands count as shortcuts: write them as keys like "/compact"` : kind === "site" ? `website ${name}` : `macOS app "${name}"${p.appVersion ? ` version ${p.appVersion}` : ""}`}.
 Platform: ${p.os}, ${p.arch}, keyboard layout ${p.keyboard}, locale ${p.locale}${p.browser ? `, browser ${p.browser}` : ""}.
 
 From the documents below, extract:

@@ -11,23 +11,29 @@
 import { unsafeReason } from "./info";
 import { validateKeys } from "./platform/chords";
 import type { MenuEntry } from "./menus";
+import { TERMINALS } from "./platform/cli";
 import type { Digest } from "./research";
 import type { PlatformFacts as Platform } from "./platform/types";
 import { SECRET_NAME, secretNames } from "./secrets";
 import type { Action, DialDef, InfoSpec, KeyDef, LayoutDef, Meta, SecretDecl } from "./types";
 
 export interface SetupTarget {
-	kind: "app" | "site";
-	id: string;          // app.<bundleId> or site.<host>
+	kind: "app" | "site" | "cli";
+	id: string;          // app.<bundleId>, site.<host> or sub.cli.<name>
 	name: string;        // display name ("Figma", "notion.so")
 	bundleId: string;    // app bundle id (for sites: the browser's)
 	host?: string;
 	url?: string;
+	cli?: string;        // the command ("claude"); bundleId is then the terminal's
 	legacyId?: string;   // an older layout id for the same target (e.g. auto.*), removed after rebuild
 }
 
 export const targetForApp = (bundleId: string, app: string): SetupTarget =>
 	({ kind: "app", id: `app.${bundleId}`, name: app || bundleId, bundleId });
+
+/** A command-line tool in the front terminal: a sub layout over the Terminal one, shared by every terminal app. */
+export const targetForCli = (bundleId: string, cli: string): SetupTarget =>
+	({ kind: "cli", id: `sub.cli.${cli}`, name: cli, bundleId, cli });
 
 export const targetForSite = (bundleId: string, url: string): SetupTarget | undefined => {
 	try {
@@ -40,7 +46,7 @@ export const targetForSite = (bundleId: string, url: string): SetupTarget | unde
 	}
 };
 
-type Ref = { menu?: string; keys?: string; builtin?: string; http?: { url: string; method?: string; headers?: Record<string, string>; body?: unknown }; open?: string };
+type Ref = { menu?: string; keys?: string; slash?: string; builtin?: string; http?: { url: string; method?: string; headers?: Record<string, string>; body?: unknown }; open?: string };
 type PlanKey = { label?: string; sub?: string; icon?: string; do?: Ref; info?: InfoSpec; source?: string } & Ref;
 interface Plan {
 	name?: string;
@@ -89,10 +95,14 @@ export function buildPrompt(p: PromptInput): { system: string; prompt: string } 
 	if (p.digest) {
 		grounding.push(`RESEARCH from current documentation (cite "source" URLs you rely on):\nShortcuts: ${JSON.stringify(p.digest.shortcuts.slice(0, 120))}\nInfo ideas: ${JSON.stringify(p.digest.info.slice(0, 30))}\nAPIs: ${JSON.stringify(p.digest.apis.slice(0, 15))}${p.digest.notes ? `\nNotes: ${p.digest.notes}` : ""}`);
 	}
-	if (!grounding.length) grounding.push(`No menu list or research is available. Use only shortcuts you are confident ${isSite ? "this website" : "this app"} supports on macOS.`);
+	const isCli = t.kind === "cli";
+	if (!grounding.length) grounding.push(`No menu list or research is available. Use only shortcuts you are confident ${isSite ? "this website" : isCli ? "this tool" : "this app"} supports on macOS.`);
 	const plat = p.platform ? `Platform: ${p.platform.os} (${p.platform.arch}), keyboard layout ${p.platform.keyboard}${p.platform.appVersion ? `, app version ${p.platform.appVersion}` : ""}. Give shortcuts for exactly this platform.` : "";
 	const existing = p.existing ? `\nCURRENT LAYOUT (update it: keep keys that are still valid, fix or replace outdated ones, add important new ones):\n${JSON.stringify({ keys: p.existing.keys, dials: p.existing.dials, pages: p.existing.pages })}` : "";
-	const prompt = `Design the ${isSite ? `layout for the website ${t.host} (shown on top of the browser's own tab controls, so DON'T include new/close/switch tab, back/forward or zoom)` : `layout for the macOS app "${t.name}" (${t.bundleId})`}.
+	const subject = isSite ? `layout for the website ${t.host} (shown on top of the browser's own tab controls, so DON'T include new/close/switch tab, back/forward or zoom)`
+		: isCli ? `layout for the interactive command-line tool "${t.cli}" running in a terminal (shown on top of the terminal's own keys: Approve = return, Deny = esc, Interrupt = ctrl+c, so DON'T repeat those). Its most useful slash commands and in-app key shortcuts matter most; keys are sent to the terminal while the tool runs`
+		: `layout for the macOS app "${t.name}" (${t.bundleId})`;
+	const prompt = `Design the ${subject}.
 ${plat}
 
 ${grounding.join("\n\n")}
@@ -112,7 +122,7 @@ Each action ("do", "cw", "ccw", "press") is exactly one of:
   {"keys": "cmd+shift+n"}             — modifiers cmd shift alt ctrl; keys a-z 0-9 = - [ ] ; ' , . / \` space return tab esc delete left right up down home end pageup pagedown f1-f19
   {"http": {"url": "https://api…", "method": "POST", "headers": {"Authorization": "Bearer {{secret.NAME}}"}, "body": {…}}}
   {"open": "https://… or app name"}
-  {"builtin": "scroll" | "zoom" | "tabs" | "undo" | "horizontal" | "vertical"} — dials only
+${isCli ? `  {"slash": "/compact"}                — types a slash command of this tool and presses return (one word after "/")\n` : ""}  {"builtin": "scroll" | "zoom" | "tabs" | "undo" | "horizontal" | "vertical"} — dials only
 
 An info spec is:
   {"source": {"type": "http", "url": "…", "headers": {…}} | {"type": "applescript", "script": "tell application \\"X\\" to get …"} | {"type": "uiText", "match": "regex with (group)"} | {"type": "file", "path": "~/…"} | {"type": "command", "cmd": ["/usr/bin/pmset", "-g", "batt"]},
@@ -190,6 +200,14 @@ export function planToLayout(t: SetupTarget, plan: Plan, entries: MenuEntry[], i
 			if (!e) { dropped.push(`${where}: menu "${r.menu}" not found`); return undefined; }
 			return { action: e.chord ? { type: "keys", keys: e.chord } : { type: "menu", path: e.path }, meta: { confidence: "verified", source: "menu" } };
 		}
+		if (r.slash !== undefined) {
+			// Typed into a terminal: one /word only, so a shell (if the tool has exited) can't run it as a command.
+			const cmd = String(r.slash).trim();
+			if (t.kind !== "cli" || !/^\/[a-z][\w:-]{0,40}$/i.test(cmd)) { dropped.push(`${where}: bad slash command "${cmd.slice(0, 40)}"`); return undefined; }
+			const meta: Meta = documented.has(chordKey(cmd)) ? { confidence: "documented", source: documented.get(chordKey(cmd)) ?? source } : { confidence: "knowledge", source };
+			if (meta.confidence === "knowledge" && !allowKnowledge) { dropped.push(`${where}: "${cmd}" not verified by docs`); return undefined; }
+			return { action: { type: "sequence", steps: [{ type: "type", text: cmd }, { type: "keys", keys: "return" }], delayMs: 150 }, meta };
+		}
 		if (r.keys) {
 			const chords = r.keys.trim().toLowerCase().replace(/option/g, "alt").replace(/command/g, "cmd").replace(/control/g, "ctrl").split(/\s+/);
 			try { chords.forEach(validateKeys); } catch (e) { dropped.push(`${where}: ${(e as Error).message}`); return undefined; }
@@ -239,7 +257,7 @@ export function planToLayout(t: SetupTarget, plan: Plan, entries: MenuEntry[], i
 			built.push({ ...base, info: inf.info, ...(inf.requires ? { requires: inf.requires } : {}), meta: { confidence: k.source ? "documented" : "knowledge", source: k.source } });
 			continue;
 		}
-		const a = toAction(k.do ?? { menu: k.menu, keys: k.keys, http: k.http, open: k.open }, where, k.source);
+		const a = toAction(k.do ?? { menu: k.menu, keys: k.keys, slash: k.slash, http: k.http, open: k.open }, where, k.source);
 		if (!a) continue;
 		built.push({ ...base, action: a.action, ...(a.requires ? { requires: a.requires } : {}), meta: a.meta });
 	}
@@ -268,9 +286,11 @@ export function planToLayout(t: SetupTarget, plan: Plan, entries: MenuEntry[], i
 	const layout: LayoutDef = {
 		id: t.id,
 		name: clip(plan.name, 24) ?? t.name,
-		level: t.kind === "site" ? "sub" : "app",
+		level: t.kind === "app" ? "app" : "sub",
 		color,
-		match: t.kind === "site" ? { url: [`*://${t.host}/*`, `*://*.${t.host}/*`, `*://${t.host}`] } : { bundleId: t.bundleId },
+		match: t.kind === "site" ? { url: [`*://${t.host}/*`, `*://*.${t.host}/*`, `*://${t.host}`] }
+			: t.kind === "cli" ? { bundleId: [...new Set([...TERMINALS, t.bundleId])], sub: t.cli! }
+			: { bundleId: t.bundleId },
 		keys: visible,
 		dials: dials.slice(0, opts.dialSlots + 1),
 		...(more.length ? { pages: [{ name: "More", keys: more }] } : {}),
@@ -278,7 +298,7 @@ export function planToLayout(t: SetupTarget, plan: Plan, entries: MenuEntry[], i
 		generated: {
 			at: new Date().toISOString(), model: opts.model,
 			source: opts.digest ? "research" : entries.length ? "menus" : "knowledge",
-			...(t.kind === "site" ? { host: t.host } : { app: t.name, bundleId: t.bundleId }),
+			...(t.kind === "site" ? { host: t.host } : t.kind === "cli" ? { cli: t.cli } : { app: t.name, bundleId: t.bundleId }),
 			...(opts.platform?.appVersion ? { appVersion: opts.platform.appVersion } : {}),
 			...(opts.platform ? { platform: `${opts.platform.os} ${opts.platform.arch} ${opts.platform.keyboard}` } : {}),
 			...(sources.length ? { sources: sources.slice(0, 10) } : {}),

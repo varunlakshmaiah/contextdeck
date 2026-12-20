@@ -41,6 +41,8 @@ export interface Platform {
 	commandAllowlist: Record<string, string[] | "any">;
 
 	frontmost(): Promise<Front>;
+	/** The command-line tool running in the front terminal's active tab ("claude", "codex"), if it can tell. */
+	frontCli?(front: Front): Promise<string | undefined>;
 	browserTab(appId: string): Promise<{ url: string; title: string }>;
 	windowTitle(): Promise<string>;
 	readWindowText(appId?: string): Promise<string>;
