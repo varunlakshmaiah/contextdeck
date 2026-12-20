@@ -113,6 +113,17 @@ The deck remembers your page per context, so going back to YouTube returns to th
 
 Swipe the touch strip (or tap its outer edges) to change ContextDeck's page; the `1/3` on the last dial shows where you are. Stream Deck keeps swipes for itself, so the bundled profile has five identical Stream Deck pages: when one appears, ContextDeck knows which way you swiped, turns its own page, and moves back to the middle page so you can keep swiping either way (`settings.swipeRecenter: false` turns the jump back off). Decks without a touch strip use the page key.
 
+## Calm switching
+
+The deck never changes under your hand:
+
+- **Settle:** a new app, site or CLI must stay in front for 0.4 s before the deck switches, so alt-tab and popups don't repaint it.
+- **Freeze while in use:** after any press, dial turn or touch, and while a key is held, switches wait until 1.5 s of quiet. Pressing New Tab twice opens two tabs.
+- **Input guard:** presses in the first 0.3 s after an automatic switch were aimed at the old keys, so they are ignored.
+- **Where you are:** dial 1's corner always names the context (`Chrome › YouTube`, `Ghostty › claude`, `Pinned · …`), and each switch shows the new context across the whole touch strip for 1.5 s.
+
+Tune with `settings.settleMs`, `freezeMs`, `inputGuardMs` (milliseconds) and `announce: false`.
+
 ## Every Stream Deck
 
 Layouts are written for the Stream Deck + (8 keys, 4 dials). Other decks get the same layouts re-flowed in reading order: site keys first, then app keys, then the system row at the end.

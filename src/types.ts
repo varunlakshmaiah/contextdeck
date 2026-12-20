@@ -198,6 +198,10 @@ export interface ResearchSettings {
 
 export interface Settings extends LlmSettings {
 	pollMs?: number;
+	settleMs?: number;                    // a new app/site/CLI must stay in front this long before the deck switches (400)
+	freezeMs?: number;                    // context switches wait until this long after your last press, turn or touch (1500)
+	inputGuardMs?: number;                // presses this soon after an automatic switch are ignored (300)
+	announce?: boolean;                   // show the new context across the touch strip when it switches (true)
 	model?: string;
 	accent?: string;
 	background?: string;

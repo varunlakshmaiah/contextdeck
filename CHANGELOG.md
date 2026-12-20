@@ -4,6 +4,12 @@ All notable changes to ContextDeck. Versions follow the plugin manifest (`0.5.1`
 
 ## [Unreleased]
 
+### Changed
+- **Calm switching.** The deck no longer changes under your hand: a new context must stay in front for 0.4 s (`settleMs`), switches wait until 1.5 s after your last press, turn or touch and while a key is held (`freezeMs`), and presses in the first 0.3 s after an automatic switch are ignored (`inputGuardMs`).
+
+### Added
+- **Where you are, on the touch strip.** Dial 1's corner names the context (`Chrome › YouTube`), and every automatic switch shows the new context across the whole strip for 1.5 s (`announce: false` turns it off).
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

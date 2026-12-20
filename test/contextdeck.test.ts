@@ -757,3 +757,52 @@ test("engine: ✨ Set up for the CLI in the front terminal (sub.cli.<name>), sla
 	e.updateContext({ sub: "" });
 	assert.notEqual(e.setupTargetFor(e.resolved)?.kind, "cli");
 });
+
+// ---------------- calm switching ----------------
+
+test("engine: calm switching — settle before switching, freeze while in use, guard presses, announce", async () => {
+	const { e } = rig({ ...cfg, settings: { ...cfg.settings, settleMs: 40, freezeMs: 200, inputGuardMs: 100 } });
+	const terminal = { bundleId: "com.apple.Terminal", app: "Terminal", via: "test", errors: [] as string[] };
+	const zoom = { bundleId: "us.zoom.xos", app: "zoom.us", via: "test", errors: [] as string[] };
+	let front = terminal;
+	const sent: string[] = [];
+	// A fake OS: only the front app is real; everything else does nothing (no keystrokes leave the test).
+	setPlatform(new Proxy(e.os, { get: (t, k) => k === "frontmost" ? async () => front : k === "frontCli" ? undefined : k === "sendKeys" ? async (s: string) => void sent.push(s) : typeof (t as never)[k] === "function" ? async () => undefined : (t as never)[k] }));
+	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	try {
+		await e.detect();
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal", "first detection applies at once");
+
+		// A new app must hold still for settleMs; the deck re-checks by itself.
+		front = zoom;
+		await e.detect();
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal", "not settled yet");
+		await sleep(90);
+		assert.equal(e.ctx.bundleId, "us.zoom.xos");
+		assert.match(e.banner?.text ?? "", /zoom/i, "the switch is announced on the strip");
+
+		// Presses aimed at the old keys, right after the switch, are dropped (down and up).
+		e.keyDown(0); e.keyUp(0);
+		assert.ok(e.logs.some((l) => l.msg.includes("ignored: keys just changed")));
+		assert.deepEqual(sent, []);
+
+		// A press freezes the deck: the next switch waits until freezeMs after it.
+		await sleep(120);
+		e.keyDown(7); e.keyUp(7);
+		front = terminal;
+		await e.detect();
+		await sleep(90);
+		assert.equal(e.ctx.bundleId, "us.zoom.xos", "frozen while in use");
+		await sleep(200);
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal", "applied once idle");
+
+		// A flicker that returns before settling never switches.
+		await sleep(150);
+		front = zoom; await e.detect(); front = terminal;
+		await sleep(90);
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal");
+		assert.equal(e.contextLabel(), "Terminal");
+	} finally {
+		setPlatform(undefined);
+	}
+});

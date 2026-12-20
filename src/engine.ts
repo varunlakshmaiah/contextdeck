@@ -83,6 +83,15 @@ export class Engine extends EventEmitter {
 	ctx: Context = { bundleId: "", app: "", url: "", title: "", sub: "", flags: {}, now: new Date() };
 	state: Record<string, unknown> = {};
 	forcedLayout: string | null = null;
+	// ---------- calm switching: the deck never changes under your hand ----------
+	private lastInputAt = 0;                         // last press, turn or touch on any deck
+	private autoChangedAt = 0;                       // last time detection swapped the layout
+	private pendingCtx?: { key: string; since: number };
+	private detecting = false;
+	private recheckTimer?: ReturnType<typeof setTimeout>;
+	private ignoredKeys = new Set<number>();         // key downs swallowed by the input guard: swallow their key up too
+	banner?: { text: string; until: number };       // the "you are now in …" announcement across the touch strip
+	private bannerTimer?: ReturnType<typeof setTimeout>;
 	modes: Record<string, string> = {};
 	overlay: Overlay | null = null;
 	sources: Record<string, string> = {};           // layout id -> file
@@ -148,6 +157,7 @@ export class Engine extends EventEmitter {
 	}
 	/** An input arrived from this deck: it becomes the active one. */
 	private touch(device?: string): View {
+		this.lastInputAt = Date.now();
 		const v = (device && this.views.get(device)) || this.active;
 		this.active = this.cur = v;
 		return v;
@@ -326,7 +336,76 @@ export class Engine extends EventEmitter {
 		return r.picked === "allow";
 	}
 
+	/** One detection at a time: the poll, the browser extension and the settle re-check may all ask at once. */
 	async detect() {
+		if (this.detecting) return;
+		this.detecting = true;
+		try { await this.detectOnce(); } finally { this.detecting = false; }
+	}
+
+	/** Re-check sooner than the next poll, so settling doesn't add a whole poll interval. */
+	private recheckIn(ms: number) {
+		clearTimeout(this.recheckTimer);
+		this.recheckTimer = setTimeout(() => void this.detect().catch(() => undefined), Math.max(20, ms));
+	}
+
+	/**
+	 * Calm switching. A new context is applied only once it has stayed in front for settleMs (alt-tab and popups
+	 * don't repaint the deck) and nothing was pressed, turned or touched for freezeMs (your own press can't move
+	 * the next key). Returns true when it may be applied now.
+	 */
+	settleContext(key: string, now = Date.now()): boolean {
+		const settleMs = this.settings.settleMs ?? 400, freezeMs = this.settings.freezeMs ?? 1500;
+		if (this.pendingCtx?.key !== key) {
+			this.pendingCtx = { key, since: now };
+			if (settleMs > 0) { this.recheckIn(settleMs); return false; }
+		}
+		const settled = now - this.pendingCtx.since;
+		if (settled < settleMs) { this.recheckIn(settleMs - settled); return false; }
+		const idle = now - this.lastInputAt;
+		if (idle < freezeMs) { this.recheckIn(freezeMs - idle); return false; }
+		if (this.pressed.size) { this.recheckIn(freezeMs); return false; } // a key still held down is still in use
+		this.pendingCtx = undefined;
+		return true;
+	}
+
+	private ctxKey(c: { bundleId: string; url: string; sub?: string; title?: string }) {
+		return [c.bundleId, c.url, c.sub ?? "", this.needsTitle ? c.title ?? "" : ""].join("\u0001");
+	}
+
+	/** "Chrome › YouTube", "Ghostty › claude", "Recording" — where the deck thinks you are. */
+	contextLabel(): string {
+		const r = this.resolved;
+		if (r?.levels.takeover) return r.levels.takeover.name ?? r.levels.takeover.id;
+		const app = this.ctx.app || "Desktop";
+		const sub = r?.levels.sub;
+		const inner = sub ? sub.name ?? sub.id : this.ctx.sub;
+		return `${this.forcedLayout ? "Pinned · " : ""}${inner ? `${app} › ${inner}` : app}`;
+	}
+
+	/** Shows the new context across the touch strip for a moment, so a switch is never a silent surprise. */
+	private announce() {
+		if (this.settings.announce === false) return;
+		this.banner = { text: this.contextLabel(), until: Date.now() + 1500 };
+		this.redrawDials();
+		clearTimeout(this.bannerTimer);
+		this.bannerTimer = setTimeout(() => { this.banner = undefined; this.redrawDials(); }, 1500);
+	}
+
+	/** The layouts on the deck right now; a change here is what the user sees as "the deck switched". */
+	private layoutIds(): string {
+		const l = this.resolved?.levels;
+		return l ? [l.takeover?.id, l.app?.id, l.sub?.id].join("|") : "";
+	}
+
+	private redrawDials() { for (const v of this.liveViews()) this.inView(v, () => { for (let i = 0; i < v.geo.dials; i++) this.drawDial(i); }); }
+
+	/** Presses right after an automatic switch were aimed at the old keys: drop them. */
+	private guarded(): boolean {
+		return Date.now() - this.autoChangedAt < (this.settings.inputGuardMs ?? 300);
+	}
+
+	private async detectOnce() {
 		const front = await this.os.frontmost();
 		let url = "", title = "", urlError = "", sub = "", tabVia = "";
 		if (this.browsers.includes(front.bundleId)) {
@@ -358,7 +437,13 @@ export class Engine extends EventEmitter {
 		}
 		const changed = front.bundleId !== this.ctx.bundleId || url !== this.ctx.url || front.via !== this.diag.detector || urlError !== this.diag.urlError || sub !== this.ctx.sub;
 		this.diag = { detector: front.via, detectErrors: front.errors, urlError, lastDetect: new Date().toISOString(), tab: tabVia };
-		this.updateContext({ bundleId: front.bundleId, app: front.app, url, title, sub });
+		const next = { bundleId: front.bundleId, app: front.app, url, title, sub };
+		const key = this.ctxKey(next);
+		if (key === this.ctxKey(this.ctx) || !this.ctx.bundleId) this.pendingCtx = undefined;
+		else if (!this.settleContext(key)) return;
+		const before = this.layoutIds();
+		this.updateContext(next);
+		if (before && this.layoutIds() !== before) { this.autoChangedAt = Date.now(); this.announce(); }
 		if (changed) {
 			this.drawKey(0);
 			this.log(`detect[${front.via}] ${front.bundleId || "(none)"} ${url}${sub ? ` sub="${sub.slice(0, 40)}"` : ""}${front.errors.length ? `  errors: ${front.errors.join(" | ")}` : ""}${urlError ? `  url error: ${urlError}` : ""}`);
@@ -571,9 +656,14 @@ export class Engine extends EventEmitter {
 		const pages = this.resolved.pages.length;
 		const nav = pages > 1 ? {
 			prev: index === 0, next: index === this.geo.dials - 1,
-			pageText: index === this.geo.dials - 1 ? `${this.resolved.page + 1}/${pages}` : index === 0 && this.resolved.page > 0 ? this.resolved.pages[this.resolved.page].name.slice(0, 16) : undefined,
+			pageText: index === this.geo.dials - 1 ? `${this.resolved.page + 1}/${pages}` : undefined,
 		} : {};
-		if (!d) return { svg: renderDial({ label: "", color: this.accent, bg: this.bg, stripe, ...nav }), desc: {} };
+		// Where you are, always: dial 1's corner names the context (and the page past page 1).
+		const here = index === 0 ? { headText: `${this.contextLabel()}${this.resolved.page > 0 ? ` · ${this.resolved.pages[this.resolved.page].name}` : ""}` } : {};
+		if (this.banner && this.banner.until > Date.now()) {
+			return { svg: renderDial({ label: "", color: this.accent, bg: this.bg, banner: { text: this.banner.text, part: index, parts: this.geo.dials } }), desc: {} };
+		}
+		if (!d) return { svg: renderDial({ label: "", color: this.accent, bg: this.bg, stripe, ...nav, ...here }), desc: {} };
 		const color = d.color ?? owner?.color ?? this.accent;
 		const label = template(d.label, this.scope());
 		let value: string | undefined, bar: number | undefined, hint: string | undefined, c = color;
@@ -590,7 +680,7 @@ export class Engine extends EventEmitter {
 			hint = d.press ? "turn · press" : "turn";
 		}
 		return {
-			svg: renderDial({ label: label || " ", value, bar, hint, icon: d.icon, color: c, bg: this.bg, stripe, ...nav }),
+			svg: renderDial({ label: label || " ", value, bar, hint, icon: d.icon, color: c, bg: this.bg, stripe, ...nav, ...here }),
 			desc: { rotate: label || "Turn", push: d.press ? "Press" : "", touch: pages > 1 ? "Swipe: pages" : d.touch ? "Tap" : "" },
 		};
 	}
@@ -681,6 +771,7 @@ export class Engine extends EventEmitter {
 	keyDown(index: number, device?: string) {
 		this.touch(device);
 		if (index >= this.geo.keys) return;
+		if (this.guarded()) { this.ignoredKeys.add(index); this.log(`key ${index + 1} ignored: keys just changed`); return; }
 		const { def } = this.currentSlots()[index];
 		this.pressed.add(index);
 		this.drawKey(index);
@@ -706,6 +797,7 @@ export class Engine extends EventEmitter {
 	keyUp(index: number, device?: string) {
 		this.touch(device);
 		if (index >= this.geo.keys) return;
+		if (this.ignoredKeys.delete(index)) return;
 		const { def } = this.currentSlots()[index];
 		this.pressed.delete(index);
 		this.drawKey(index);
@@ -720,6 +812,7 @@ export class Engine extends EventEmitter {
 
 	async dialRotate(index: number, ticks: number, device?: string) {
 		this.touch(device);
+		if (this.guarded()) return;
 		const d = this.resolved.dials[index];
 		if (!d) return;
 		const owner = this.resolved.dialOwners[index];
@@ -745,6 +838,7 @@ export class Engine extends EventEmitter {
 
 	dialPress(index: number, device?: string) {
 		this.touch(device);
+		if (this.guarded()) return;
 		const d = this.resolved.dials[index];
 		if (d?.kind === "volume" && !d.press) return void this.os.toggleMute().catch(() => undefined);
 		if (d?.press) void this.exec(d.press, -1, this.resolved.dialOwners[index]);
