@@ -406,9 +406,31 @@ test("engine: http action resolves secrets from the key's own layout", async () 
 	e.deps.fetch = (async (url: string, init: RequestInit) => { seen.push({ url, auth: (init.headers as Record<string, string>).Authorization }); return new Response("{}"); }) as unknown as typeof fetch;
 	e.updateContext({ bundleId: "com.x", app: "X" });
 	await e.refreshMissingSecrets();
+	const tick = () => new Promise((r) => setTimeout(r, 20));
+	const saved: Record<string, string[]>[] = [];
+	e.deps.saveSecretHosts = (h) => saved.push(structuredClone(h));
 	e.keyDown(0); e.keyUp(0);
-	await new Promise((r) => setTimeout(r, 20));
+	await tick();
+	// First send of X_TOKEN to api.x.com: the deck asks; nothing is sent yet.
+	assert.equal(e.overlay?.title, "Send X_TOKEN to api.x.com?");
+	assert.deepEqual(seen, []);
+	e.keyDown(0); e.keyUp(0); // Allow
+	await tick();
 	assert.deepEqual(seen, [{ url: "https://api.x.com/ping", auth: "Bearer t0k" }]);
+	assert.deepEqual(saved.at(-1), { X_TOKEN: ["api.x.com"] });
+	// Allowed once: the next press sends without asking.
+	e.keyDown(0); e.keyUp(0);
+	await tick();
+	assert.equal(e.overlay, null);
+	assert.equal(seen.length, 2);
+
+	// Deny: nothing sent, and not asked again until the config reloads.
+	assert.equal(await Promise.race([e.approveSecretHost("X_TOKEN", "evil.example"), tick().then(() => "asked")]), "asked");
+	e.keyDown(1); e.keyUp(1); // Deny
+	await tick();
+	assert.equal(await e.approveSecretHost("X_TOKEN", "evil.example"), false);
+	assert.equal(e.overlay, null);
+	assert.deepEqual(saved.at(-1), { X_TOKEN: ["api.x.com"] });
 });
 
 test("engine: ✨ Set up with research, info dry-run, versioned Update, legacy id cleanup", async () => {

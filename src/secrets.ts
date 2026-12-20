@@ -60,7 +60,9 @@ const hostOf = (url: string) => {
  * Replaces {{secret.NAME}} in every string of `parts`, after checking each NAME is declared
  * with a `hosts` list that includes the request's host. Throws a readable error otherwise.
  */
-export async function withSecrets<T>(parts: T, url: string, decls: Record<string, SecretDecl>, store: SecretStore): Promise<T> {
+export type ApproveHost = (name: string, host: string) => Promise<boolean>;
+
+export async function withSecrets<T>(parts: T, url: string, decls: Record<string, SecretDecl>, store: SecretStore, approve?: ApproveHost): Promise<T> {
 	const json = JSON.stringify(parts);
 	const names = secretNames(json);
 	if (!names.length) return parts;
@@ -87,6 +89,8 @@ export async function withSecrets<T>(parts: T, url: string, decls: Record<string
 		}
 		if (!allowed.some((h) => h && glob(h, host))) throw new Error(`Secret ${n} may not be sent to ${host || "this URL"} (allowed: ${allowed.join(", ") || "none"})`);
 		await load(n);
+		// The layout's hosts list is only a request: you allow each secret → host pair once, on the deck.
+		if (approve && !(await approve(n, host))) throw new Error(`Secret ${n} to ${host}: not allowed on the deck`);
 	}
 	const esc = (s: string) => JSON.stringify(s).slice(1, -1);
 	return JSON.parse(json.replace(PLACEHOLDER, (_, n: string) => esc(values[n]))) as T;

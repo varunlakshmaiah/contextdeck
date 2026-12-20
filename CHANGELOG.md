@@ -4,6 +4,12 @@ All notable changes to ContextDeck. Versions follow the plugin manifest (`0.5.1`
 
 ## [Unreleased]
 
+### Security
+- Secrets need your approval per host: the first send of a secret to a host asks **Allow / Deny** on the deck, and an Allow is remembered in `~/.contextdeck/secret-hosts.json`.
+- ✨ Set up drops layouts that would send an LLM provider key to anything but that provider's API, and only accepts web URLs or plain app names for `open`.
+- `open` can no longer run shell commands through its target on Windows and Linux.
+- An API key in an environment variable now wins over the credential store.
+
 ### Added
 - Standard repository files: MIT license, contributing guide, security policy, code of conduct, issue and pull request templates, CI and Dependabot.
 
