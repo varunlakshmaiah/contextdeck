@@ -148,6 +148,7 @@ export interface PlanOptions {
 	digest?: Digest;
 	platform?: Platform;
 	allowKnowledge?: boolean;   // keep shortcuts that are neither in the menus nor in the research (default true)
+	providerKeys?: Record<string, string>; // LLM key secret names → the only host each may go to (providerKeyHosts)
 }
 
 /** Converts the model's plan into a validated layout. Unknown menu paths, bad chords and unsafe info sources are dropped. */
@@ -169,6 +170,9 @@ export function planToLayout(t: SetupTarget, plan: Plan, entries: MenuEntry[], i
 		if (!SECRET_NAME.test(name)) { dropped.push(`secret ${name}: not UPPER_SNAKE`); continue; }
 		const hosts = (d.hosts ?? []).filter((h) => /^[\w*.-]+$/.test(h) || h.startsWith("secret:"));
 		if (!hosts.length) { dropped.push(`secret ${name}: no hosts`); continue; }
+		// A model must never route your LLM key anywhere but that provider's own API.
+		const own = opts.providerKeys?.[name];
+		if (own && hosts.some((h) => h !== own)) { dropped.push(`secret ${name}: LLM keys may only go to ${own}`); continue; }
 		secrets[name] = { description: d.description?.slice(0, 120), url: d.url, hosts, optional: d.optional };
 	}
 	const needsSecrets = (x: unknown, where: string): string[] | null => {
@@ -203,7 +207,11 @@ export function planToLayout(t: SetupTarget, plan: Plan, entries: MenuEntry[], i
 			if (!req) return undefined;
 			return { action: { type: "http", url, method: (r.http.method ?? "GET").toUpperCase(), headers: r.http.headers, body: r.http.body }, meta: { confidence: "documented", source }, requires: req.length ? req : undefined };
 		}
-		if (r.open) return { action: { type: "open", target: r.open }, meta: { confidence: "knowledge", source } };
+		if (r.open) {
+			// A web page or a plain app name; never file paths, custom URL schemes or shell text from a model.
+			if (!/^https?:\/\/[^\s"'`$&|;<>^%]+$/.test(r.open) && !/^[\w .-]{1,60}$/.test(r.open)) { dropped.push(`${where}: can't open "${r.open.slice(0, 40)}"`); return undefined; }
+			return { action: { type: "open", target: r.open }, meta: { confidence: "knowledge", source } };
+		}
 		dropped.push(`${where}: empty action`);
 		return undefined;
 	};

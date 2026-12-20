@@ -131,7 +131,8 @@ export function makeLinuxPlatform(cmdKey: () => "ctrl" | "win" = () => "ctrl"): 
 			const isPath = /^[a-z][\w+.-]*:/i.test(target) || target.startsWith("/") || target.startsWith("~");
 			const p = isPath
 				? spawn("xdg-open", [target.replace(/^~/, process.env.HOME ?? "~")], { detached: true, stdio: "ignore" })
-				: spawn("/bin/sh", ["-lc", `gtk-launch ${JSON.stringify(target)} 2>/dev/null || ${JSON.stringify(target.toLowerCase())}`], { detached: true, stdio: "ignore" });
+				// target goes in as $1/$2, never into the script text, so $(…) and quotes stay literal
+				: spawn("/bin/sh", ["-lc", 'gtk-launch "$1" 2>/dev/null || "$2"', "sh", target, target.toLowerCase()], { detached: true, stdio: "ignore" });
 			p.unref();
 		},
 		runScript: async (script, lang = "sh", timeoutMs = 30_000) => {

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { deleteLayout, LAYOUTS_DIR, writeLayout } from "./config";
 import { evaluate, intervalMs, type InfoResult } from "./info";
-import { askLLM, configuredProviders, parseChoices, providerName, type AskOptions } from "./llm";
+import { askLLM, configuredProviders, parseChoices, providerKeyHosts, providerName, type AskOptions } from "./llm";
 import { ElgatoBridge } from "./elgato";
 import { usefulEntries, type MenuEntry } from "./menus";
 import { platform, setCmdKey, type Platform as OsPlatform } from "./platform";
@@ -1005,7 +1005,7 @@ export class Engine extends EventEmitter {
 				const model = modelOverride ?? this.settings.providers?.[provider]?.model ?? (provider === "anthropic" ? this.settings.model ?? "default" : "default");
 				busy(`designing (${providerName(this.settings, provider)})`);
 				const text = await this.deps.ask({ provider, model: modelOverride, prompt, system, maxTokens: 4000, json: true });
-				return planToLayout(tgt, extractJson(text) as never, entries, this.deps.icons(), { keySlots, dialSlots, model: `${provider}:${model}`, digest, platform, allowKnowledge });
+				return planToLayout(tgt, extractJson(text) as never, entries, this.deps.icons(), { keySlots, dialSlots, model: `${provider}:${model}`, digest, platform, allowKnowledge, providerKeys: providerKeyHosts(this.settings) });
 			};
 			let planned: ReturnType<typeof planToLayout>;
 			try {

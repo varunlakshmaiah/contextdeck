@@ -264,7 +264,7 @@ export function startApi(engine: Engine, port: number, token: string) {
 function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
 	return new Promise((resolve, reject) => {
 		let data = "";
-		req.on("data", (c) => { data += c; if (data.length > 2_000_000) reject(new Error("body too large")); });
+		req.on("data", (c) => { data += c; if (data.length > 2_000_000) { reject(new Error("body too large")); req.destroy(); } });
 		req.on("end", () => { try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error("invalid JSON body")); } });
 		req.on("error", reject);
 	});
