@@ -48,6 +48,9 @@ export interface KeyVisual {
 	empty?: boolean;
 	bar?: number;         // 0..1 progress bar along the bottom (info keys)
 	dim?: boolean;        // inactive (e.g. needs a secret)
+	border?: string;      // a frame around the key: the badge, or a moment that needs you
+	hold?: boolean;       // does something else when held: a notch in the top-right corner
+	guess?: boolean;      // generated from the model's memory only (not menus or docs): a hollow dot top-left
 }
 
 export function renderKey(v: KeyVisual): string {
@@ -83,6 +86,9 @@ export function renderKey(v: KeyVisual): string {
 		parts.push(`<rect x="10" y="134" width="124" height="5" rx="2.5" fill="#3F3F46"/><rect x="10" y="134" width="${Math.max(5, 124 * b)}" height="5" rx="2.5" fill="${v.color}"/>`);
 	}
 	if (v.dim) parts.push(`<rect width="${W}" height="${W}" fill="${v.bg}" opacity="0.45"/>`);
+	if (v.hold) parts.push(`<path d="M${W} 5 L${W} 25 L${W - 20} 5 Z" fill="#71717A"/>`);
+	if (v.guess) parts.push(`<circle cx="13" cy="17" r="4.5" fill="none" stroke="#FBBF24" stroke-width="2"/>`);
+	if (v.border) parts.push(`<rect x="2.5" y="2.5" width="${W - 5}" height="${W - 5}" rx="10" fill="none" stroke="${v.border}" stroke-width="5"/>`);
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${W}" viewBox="0 0 ${W} ${W}">${parts.join("")}</svg>`;
 }
 
@@ -97,15 +103,23 @@ export interface DialVisual {
 	hint?: string;  // e.g. "◀ ▶  press: reset"
 	prev?: boolean; // page chevron on the left edge
 	next?: boolean; // page chevron on the right edge
-	pageText?: string; // "2/4 YouTube" in the corner
+	pageText?: string; // "2/4" in the top-right corner
+	headText?: string; // "Chrome › YouTube" in the top-left corner: where you are
+	banner?: { text: string; part: number; parts: number }; // one line across the whole strip; this dial draws its slice
 }
 
 export function renderDial(v: DialVisual): string {
 	const W = 200, H = 100;
+	if (v.banner) {
+		// The strip is one 200 px screen per dial: draw the line centred on the whole strip, shifted to this dial's slice.
+		const full = W * v.banner.parts, size = fitFont(v.banner.text, 30, full - 40);
+		return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="${v.bg}"/><rect width="${W}" height="4" fill="${v.color}"/><text x="${full / 2 - v.banner.part * W}" y="${H / 2 + size / 3}" text-anchor="middle" ${FONT} font-size="${size}" font-weight="700" fill="#FAFAFA">${esc(v.banner.text)}</text></svg>`;
+	}
 	const parts: string[] = [`<rect width="${W}" height="${H}" fill="${v.bg}"/>`];
 	if (v.stripe) parts.push(`<rect width="${W}" height="4" fill="${v.stripe}"/>`);
 	if (v.prev) parts.push(`<path d="M7 42 L2 50 L7 58" fill="none" stroke="#71717A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`);
 	if (v.next) parts.push(`<path d="M193 42 L198 50 L193 58" fill="none" stroke="#71717A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`);
+	if (v.headText) parts.push(`<text x="12" y="17" ${FONT} font-size="11" font-weight="600" fill="#A1A1AA">${esc(v.headText.length > 30 ? `${v.headText.slice(0, 29)}…` : v.headText)}</text>`);
 	if (v.pageText) parts.push(`<text x="${W - 8}" y="18" text-anchor="end" ${FONT} font-size="11" fill="#71717A">${esc(v.pageText)}</text>`);
 	const hasIcon = !!(v.icon && loadIcons()[v.icon]);
 	if (hasIcon) parts.push(icon(v.icon, 12, 30, 34, v.color));
@@ -117,9 +131,11 @@ export function renderDial(v: DialVisual): string {
 		if (v.hint) parts.push(`<text x="${tx}" y="82" ${FONT} font-size="14" fill="#71717A">${esc(v.hint)}</text>`);
 		return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
 	}
-	parts.push(`<text x="${tx}" y="28" ${FONT} font-size="${fitFont(v.label, 17, W - tx - 8)}" font-weight="600" fill="#D4D4D8">${esc(v.label)}</text>`);
+	// With the header in the corner, the label and value move down so nothing overlaps.
+	const ly = v.headText ? 35 : 28, vy = v.headText ? 68 : 64;
+	parts.push(`<text x="${tx}" y="${ly}" ${FONT} font-size="${fitFont(v.label, 17, W - tx - 8)}" font-weight="600" fill="#D4D4D8">${esc(v.label)}</text>`);
 	if (hasValue) {
-		parts.push(`<text x="${tx}" y="64" ${FONT} font-size="${fitFont(v.value!, 30, W - tx - 10, 0.6)}" font-weight="700" fill="#FAFAFA">${esc(v.value!)}</text>`);
+		parts.push(`<text x="${tx}" y="${vy}" ${FONT} font-size="${fitFont(v.value!, 30, W - tx - 10, 0.6)}" font-weight="700" fill="#FAFAFA">${esc(v.value!)}</text>`);
 	}
 	if (v.bar !== undefined) {
 		const b = Math.max(0, Math.min(1, v.bar));

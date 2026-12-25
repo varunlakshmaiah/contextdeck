@@ -10,7 +10,7 @@ const HELP = `ContextDeck CLI
 
   deck status                          what the deck shows: levels, page, device, missing secrets
   deck devices                         connected decks (keys, dials, which one is active)
-  deck page next|prev|smart|sub|app|system
+  deck page next|prev|smart|more|system
   deck state agent.status=running      set state values (shown on keys / info keys)
   deck flag recording=true             set context flags (switch layouts)
   deck mode color                      switch mode of the current layout

@@ -6,7 +6,9 @@
  *   sub      what's inside it (a website, a window/document via probe, …)
  *   takeover flag-driven layouts that replace app+sub (e.g. Recording)
  *
- * Page 1 ("smart") mixes the levels by zones; the other pages show each level in full.
+ * Page 1 ("smart") gives each level its own zone around a fixed frame: the context badge (top-left, Home) and the
+ * system zone (bottom-right). Keys never move between zones: an empty zone takes its neighbour's NEXT keys in place.
+ * Compact pages (default): Smart, More (what didn't fit, plus layouts' extra pages), System.
  */
 import type { Config, Context, DialDef, KeyDef, Level, LayoutDef, Match, PageInfo, Resolved, Zone } from "./types";
 
@@ -20,10 +22,15 @@ export interface Geometry { keys: number; dials: number; cols: number; rows: num
 export const PLUS: Geometry = { keys: 8, dials: 4, cols: 4, rows: 2, kind: "plus" };
 
 export const DEFAULT_ZONES: Record<"system" | "app" | "sub", Zone> = {
-	sub: { keys: [0, 1, 2, 3], dials: [0, 1] },
+	sub: { keys: [1, 2, 3], dials: [0, 1] },
 	app: { keys: [4, 5, 6], dials: [2] },
 	system: { keys: [7], dials: [3] },
 };
+/** Without the context badge (settings.badge: false) the inside zone gets key 0 back. */
+const NO_BADGE_ZONES: Record<"system" | "app" | "sub", Zone> = { ...DEFAULT_ZONES, sub: { keys: [0, 1, 2, 3], dials: [0, 1] } };
+
+/** The context badge's key: top-left on any deck with 6 or more keys (Home on tap, the context menu on hold). */
+export const badgeSlot = (g: Geometry, on = true): number | undefined => (on && g.keys >= 6 ? 0 : undefined);
 
 /** Is this the geometry layouts are written for (so slot numbers keep their meaning)? */
 export const isNative = (g: Geometry) => g.keys === KEY_COUNT && g.cols === 4;
@@ -37,16 +44,16 @@ const range = (a: number, b: number) => Array.from({ length: Math.max(0, b - a) 
  *   dials: system gets the last dial; sub ≈ half of the rest.
  * Devices without dials reserve their last key for page navigation (it shows app keys when there's only one page).
  */
-export function zonesFor(g: Geometry): Record<"system" | "app" | "sub", Zone> {
-	if (g.keys === KEY_COUNT && g.dials === DIAL_COUNT) return DEFAULT_ZONES;
-	const n = g.keys, nav = g.dials === 0 && n >= 6 ? 1 : 0;
+export function zonesFor(g: Geometry, badge = true): Record<"system" | "app" | "sub", Zone> {
+	if (g.keys === KEY_COUNT && g.dials === DIAL_COUNT) return badge ? DEFAULT_ZONES : NO_BADGE_ZONES;
+	const n = g.keys, nav = g.dials === 0 && n >= 6 ? 1 : 0, B = badgeSlot(g, badge) === undefined ? 0 : 1;
 	const S = n < 4 ? 0 : n <= 8 ? 1 : Math.min(8, Math.ceil(n / 4));
-	const rest = n - S - nav, subN = Math.ceil(rest / 2);
+	const rest = n - B - S - nav, subN = Math.ceil(rest / 2);
 	const D = g.dials, DS = D >= 2 ? 1 : 0, dSub = Math.ceil((D - DS) / 2);
 	return {
-		sub: { keys: range(0, subN), dials: range(0, dSub) },
-		app: { keys: [...range(subN, rest), ...range(n - nav, n)], dials: range(dSub, D - DS) },
-		system: { keys: range(rest, rest + S), dials: range(D - DS, D) },
+		sub: { keys: range(B, B + subN), dials: range(0, dSub) },
+		app: { keys: [...range(B + subN, B + rest), ...range(n - nav, n)], dials: range(dSub, D - DS) },
+		system: { keys: range(B + rest, B + rest + S), dials: range(D - DS, D) },
 	};
 }
 
@@ -131,7 +138,10 @@ export function normalize(cfg: Config, g: Geometry = PLUS): { layouts: LayoutDef
 	const layouts = [...cfg.layouts];
 	const custom = g.keys === KEY_COUNT && g.dials === DIAL_COUNT ? cfg.settings?.zones : undefined;
 	const perDevice = cfg.settings?.deviceZones?.[g.kind ?? ""] ?? cfg.settings?.deviceZones?.[`${g.cols}x${g.rows}`];
-	const zones = { ...zonesFor(g), ...custom, ...perDevice } as Record<"system" | "app" | "sub", Zone>;
+	const merged = { ...zonesFor(g, cfg.settings?.badge !== false), ...custom, ...perDevice } as Record<"system" | "app" | "sub", Zone>;
+	// Zones written before the badge existed (old config.json) may claim its key: the badge wins, nothing else moves.
+	const b = badgeSlot(g, cfg.settings?.badge !== false);
+	const zones = Object.fromEntries(Object.entries(merged).map(([lv, z]) => [lv, { ...z, keys: z.keys.filter((i) => i !== b) }])) as Record<"system" | "app" | "sub", Zone>;
 	const hasSystem = layouts.some((l) => levelOf(l) === "system");
 	if (!hasSystem && cfg.pinned) {
 		const keyIdx = Object.keys(cfg.pinned.keys ?? {}).map(Number).sort((a, b) => a - b);
@@ -187,20 +197,19 @@ export function applied(l: LayoutDef, modes: Record<string, string>): { keys: (K
 }
 
 type Slots<T> = { items: (T | null)[]; owners: (LayoutDef | null)[] };
+type Left<T> = { item: T; owner: LayoutDef | null }[];
 
 /**
- * Smart page: each level fills its zone in order of importance (array order).
- * An absent/empty neighbour's zone is handed over; spare slots take overflow (sub first, then app).
+ * Smart page: each level fills its own zone in order of importance (array order), so a key's position never depends
+ * on what else is active. Spare slots (an empty or short zone) then take the next keys of the other level, in place.
+ * `left` holds what didn't fit (for the More page).
  */
-export function composeSmart<T>(n: number, kind: "keys" | "dials", levels: Partial<Record<Level, LayoutDef>>, lists: Partial<Record<Level, (T | null)[]>>, zones: Record<"system" | "app" | "sub", Zone>): Slots<T> {
-	const out: Slots<T> = { items: Array(n).fill(null), owners: Array(n).fill(null) };
+export function composeSmart<T>(n: number, kind: "keys" | "dials", levels: Partial<Record<Level, LayoutDef>>, lists: Partial<Record<Level, (T | null)[]>>, zones: Record<"system" | "app" | "sub", Zone>): Slots<T> & { left: Left<T> } {
+	const out: Slots<T> & { left: Left<T> } = { items: Array(n).fill(null), owners: Array(n).fill(null), left: [] };
 	const queue = (lv: Level) => (lists[lv] ?? []).filter((x): x is T => !!x);
 	const q = { sub: queue("sub"), app: queue("app"), system: queue("system") };
 	const zone = (lv: "system" | "app" | "sub") => [...zones[lv][kind]].filter((i) => i < n);
-	let subZ = zone("sub"), appZ = zone("app");
-	const sysZ = zone("system");
-	if (!q.sub.length) { appZ = [...appZ, ...subZ].sort((a, b) => a - b); subZ = []; }
-	else if (!q.app.length) { subZ = [...subZ, ...appZ].sort((a, b) => a - b); appZ = []; }
+	const subZ = zone("sub"), appZ = zone("app"), sysZ = zone("system");
 	const spare: number[] = [];
 	const place = (lv: "system" | "app" | "sub", slots: number[]) => {
 		for (const i of slots) {
@@ -221,7 +230,20 @@ export function composeSmart<T>(n: number, kind: "keys" | "dials", levels: Parti
 			out.owners[i] = levels[lv] ?? null;
 		}
 	}
+	for (const lv of ["sub", "app"] as const) for (const item of q[lv]) out.left.push({ item, owner: levels[lv] ?? null });
 	return out;
+}
+
+/** Lays items in order onto the free slots (not `reserved`), one page per `free.length` items. */
+function paginate<T>(n: number, items: Left<T>, reserved: number[]): Slots<T>[] {
+	const free = range(0, n).filter((i) => !reserved.includes(i));
+	const pages: Slots<T>[] = [];
+	for (let k = 0; free.length && k < items.length; k += free.length) {
+		const p: Slots<T> = { items: Array(n).fill(null), owners: Array(n).fill(null) };
+		items.slice(k, k + free.length).forEach((x, j) => { p.items[free.at(j)!] = x.item; p.owners[free.at(j)!] = x.owner; });
+		pages.push(p);
+	}
+	return pages;
 }
 
 /** Lays a layout's items onto n slots: by slot number on the device they were written for, else in order around `reserved`. */
@@ -234,10 +256,10 @@ function fit<T>(n: number, own: (T | null)[], native: boolean, reserved: number[
 }
 
 /** Full page of one layout with the system zone kept, so the AI key and volume never move. */
-function fullPage<T>(n: number, ownRaw: (T | null)[], owner: LayoutDef, sys: (T | null)[], sysOwner: LayoutDef | undefined, sysZone: number[], keepSystem: boolean, native: boolean): Slots<T> {
+function fullPage<T>(n: number, ownRaw: (T | null)[], owner: LayoutDef, sys: (T | null)[], sysOwner: LayoutDef | undefined, sysZone: number[], keepSystem: boolean, native: boolean, frame: number[] = []): Slots<T> {
 	const sysItems = keepSystem && sysOwner ? sys.filter((x): x is T => !!x) : [];
-	const z = sysZone.filter((i) => i < n);
-	const own = fit(n, ownRaw, native, z.slice(0, sysItems.length));
+	const z = sysZone.filter((i) => i < n && !frame.includes(i));
+	const own = fit(n, ownRaw, native, [...frame, ...z.slice(0, sysItems.length)]);
 	const out: Slots<T> = { items: [...own], owners: own.map((x) => (x ? owner : null)) };
 	z.forEach((i, k) => {
 		if (sysItems[k] !== undefined) { out.items[i] = sysItems[k]; out.owners[i] = sysOwner!; }
@@ -252,10 +274,19 @@ export interface ResolveOptions {
 	geometry?: Geometry;                       // the device being drawn (default: Stream Deck +)
 }
 
+const overlay = <T>(base: Slots<T>, top: Slots<T>, slots: number[]): Slots<T> => {
+	const out = { items: [...base.items], owners: [...base.owners] };
+	for (const i of slots) if (top.items[i]) { out.items[i] = top.items[i]; out.owners[i] = top.owners[i]; }
+	return out;
+};
+
 export function resolve(cfg: Config, ctx: Context, opts: ResolveOptions = {}): Resolved {
 	const g = opts.geometry ?? PLUS;
-	const NK = g.keys, ND = g.dials, natK = isNative(g), natD = ND === DIAL_COUNT;
+	const badge = badgeSlot(g, cfg.settings?.badge !== false);
+	// With the badge on key 0, a layout's key 0 can't keep its slot: lay keys out in order around the frame instead.
+	const NK = g.keys, ND = g.dials, natK = isNative(g) && badge === undefined, natD = ND === DIAL_COUNT;
 	const { layouts, zones } = normalize(cfg, g);
+	const frameK = badge === undefined ? [] : [badge];
 	const levels: Partial<Record<Level, LayoutDef>> = {};
 	const forced = opts.forcedId ? layouts.find((l) => l.id === opts.forcedId) : undefined;
 	levels.system = forced && levelOf(forced) === "system" ? forced : pick(layouts, ctx, "system");
@@ -281,8 +312,32 @@ export function resolve(cfg: Config, ctx: Context, opts: ResolveOptions = {}): R
 	if (levels.takeover && tk) {
 		const keep = levels.takeover.pinned !== false;
 		pages.push({ info: { id: "smart", name: levels.takeover.name ?? levels.takeover.id, level: "smart" },
-			keys: fullPage(NK, tk.keys, levels.takeover, sys?.keys ?? [], levels.system, sysZ.keys, keep, natK),
+			keys: fullPage(NK, tk.keys, levels.takeover, sys?.keys ?? [], levels.system, sysZ.keys, keep, natK, frameK),
 			dials: fullPage(ND, tk.dials, levels.takeover, sys?.dials ?? [], levels.system, sysZ.dials, keep, natD) });
+	} else if (cfg.settings?.pages !== "full") {
+		// Compact: Smart, then More (keys that didn't fit and every extra page, in order), then System.
+		const smartK = composeSmart(NK, "keys", levels, { system: sys?.keys, app: more(levels.app, app?.keys, "keys", NK), sub: more(levels.sub, sub?.keys, "keys", NK) }, zones);
+		const smartD = composeSmart(ND, "dials", levels, { system: sys?.dials, app: more(levels.app, app?.dials, "dials", ND), sub: more(levels.sub, sub?.dials, "dials", ND) }, zones);
+		pages.push({ info: { id: "smart", name: "Smart", level: "smart" }, keys: smartK, dials: smartD });
+		const extra = <T>(kind: "keys" | "dials", left: Left<T>, shown: (T | null)[]): Left<T> => {
+			const out = [...left];
+			if (NK <= KEY_COUNT || kind === "dials") for (const lv of ["sub", "app"] as const) {
+				for (const p of levels[lv]?.pages ?? []) for (const x of (p[kind] ?? []) as (T | null)[]) if (x) out.push({ item: x, owner: levels[lv]! });
+			}
+			// One key per name: a site's "Summarize" hides the browser's (the inside layer comes first and is more specific).
+			const name = (x: T) => String((x as { label?: string }).label ?? JSON.stringify(x)).toLowerCase();
+			const seen = new Set(shown.filter((x): x is T => !!x).map(name));
+			return out.filter((x) => { const k = name(x.item); if (seen.has(k)) return false; seen.add(k); return true; });
+		};
+		const sysKeep = (kind: "keys" | "dials") => (kind === "keys" ? smartK : smartD);
+		const moreK = paginate(NK, extra("keys", smartK.left, smartK.items), [...frameK, ...sysZ.keys.filter((i) => i < NK)]);
+		const moreD = paginate(ND, extra("dials", smartD.left, smartD.items), sysZ.dials.filter((i) => i < ND));
+		for (let i = 0; i < Math.max(moreK.length, moreD.length); i++) {
+			const blank = <T>(n: number): Slots<T> => ({ items: Array(n).fill(null), owners: Array(n).fill(null) });
+			pages.push({ info: { id: i ? `more${i + 1}` : "more", name: i ? `More ${i + 1}` : "More", level: "smart" },
+				keys: overlay(moreK.at(i) ?? blank<KeyDef>(NK), sysKeep("keys") as Slots<KeyDef>, sysZ.keys.filter((k) => k < NK)),
+				dials: overlay(moreD.at(i) ?? blank<DialDef>(ND), sysKeep("dials") as Slots<DialDef>, sysZ.dials.filter((k) => k < ND)) });
+		}
 	} else {
 		pages.push({ info: { id: "smart", name: "Smart", level: "smart" },
 			keys: composeSmart(NK, "keys", levels, { system: sys?.keys, app: more(levels.app, app?.keys, "keys", NK), sub: more(levels.sub, sub?.keys, "keys", NK) }, zones),
@@ -293,25 +348,34 @@ export function resolve(cfg: Config, ctx: Context, opts: ResolveOptions = {}): R
 			// A site/sub layout without dials borrows the app's (e.g. browser tabs/scroll/zoom).
 			const ownDials = ap.dials.some(Boolean) || lv !== "sub" || !app || !levels.app;
 			pages.push({ info: { id: lv, name: l.name ?? l.id, level: lv },
-				keys: fullPage(NK, ap.keys, l, sys?.keys ?? [], levels.system, sysZ.keys, true, natK),
+				keys: fullPage(NK, ap.keys, l, sys?.keys ?? [], levels.system, sysZ.keys, true, natK, frameK),
 				dials: fullPage(ND, ownDials ? ap.dials : app!.dials, ownDials ? l : levels.app!, sys?.dials ?? [], levels.system, sysZ.dials, true, natD) });
 			for (const p of l.pages ?? []) {
 				pages.push({ info: { id: `${l.id}:${p.name}`, name: p.name, level: lv },
-					keys: fullPage(NK, positional<KeyDef>(KEY_MAX, p.keys), l, sys?.keys ?? [], levels.system, sysZ.keys, true, natK),
+					keys: fullPage(NK, positional<KeyDef>(KEY_MAX, p.keys), l, sys?.keys ?? [], levels.system, sysZ.keys, true, natK, frameK),
 					dials: fullPage(ND, positional<DialDef>(DIAL_MAX, p.dials), l, sys?.dials ?? [], levels.system, sysZ.dials, true, natD) });
 			}
 		}
 	}
 	if (levels.system && sys) {
 		const own = (x: (KeyDef | DialDef | null)[]) => x.filter(Boolean).length;
-		const sk = fit<KeyDef>(NK, sys.keys, natK, []), sd = fit<DialDef>(ND, sys.dials, natD, []);
+		// The frame holds here too: the AI key and volume stay in their zone, the rest fill the free slots.
+		const framed = <T>(n: number, list: (T | null)[], zone: number[], reserved: number[], native: boolean): (T | null)[] => {
+			if (native) return fit<T>(n, list, true, []);
+			const items = list.filter((x): x is T => !!x), z = zone.filter((i) => i < n), out: (T | null)[] = Array(n).fill(null);
+			z.forEach((i, k) => { if (items[k] !== undefined) out[i] = items[k]; });
+			const free = range(0, n).filter((i) => !reserved.includes(i) && !z.includes(i));
+			items.slice(z.length).forEach((x, k) => { if (k < free.length) out[free.at(k)!] = x; });
+			return out;
+		};
+		const sk = framed<KeyDef>(NK, sys.keys, sysZ.keys, frameK, natK), sd = framed<DialDef>(ND, sys.dials, sysZ.dials, [], false);
 		if (own(sys.keys) > sysZ.keys.filter((i) => i < NK).length || own(sys.dials) > sysZ.dials.filter((i) => i < ND).length) {
 			pages.push({ info: { id: "system", name: levels.system.name ?? "System", level: "system" },
 				keys: { items: sk, owners: sk.map((x) => (x ? levels.system! : null)) },
 				dials: { items: sd, owners: sd.map((x) => (x ? levels.system! : null)) } });
 		}
 		for (const p of levels.system.pages ?? []) {
-			const keys = fit<KeyDef>(NK, positional<KeyDef>(KEY_MAX, p.keys), natK, []), dials = fit<DialDef>(ND, positional<DialDef>(DIAL_MAX, p.dials), natD, []);
+			const keys = fit<KeyDef>(NK, positional<KeyDef>(KEY_MAX, p.keys), natK, frameK), dials = fit<DialDef>(ND, positional<DialDef>(DIAL_MAX, p.dials), natD, []);
 			pages.push({ info: { id: `${levels.system.id}:${p.name}`, name: p.name, level: "system" },
 				keys: { items: keys, owners: keys.map((x) => (x ? levels.system! : null)) },
 				dials: { items: dials, owners: dials.map((x) => (x ? levels.system! : null)) } });
@@ -332,6 +396,7 @@ export function resolve(cfg: Config, ctx: Context, opts: ResolveOptions = {}): R
 		levels, layout: primary, mode: activeMode(primary, modes), modes: allModes,
 		pages: unique.map((p) => p.info), page,
 		keys: cur.keys.items, dials: cur.dials.items, keyOwners: cur.keys.owners, dialOwners: cur.dials.owners,
+		badge,
 	};
 }
 

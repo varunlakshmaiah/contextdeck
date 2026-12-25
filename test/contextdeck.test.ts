@@ -103,37 +103,60 @@ test("resolution picks one layout per level", () => {
 	assert.deepEqual(lv({ bundleId: "com.blackmagic-design.DaVinciResolve", flags: { recording: true } }), { system: "system", takeover: "takeover.recording" });
 });
 
-test("smart page: sub on top, app below, system in the corner; empty zones are handed over", () => {
+test("smart page: badge top-left, inside row, app row, system in the corner; keys never move between zones", () => {
 	const yt = resolve(cfg, ctx({ bundleId: "com.google.Chrome", url: "https://www.youtube.com/watch?v=abc" }));
-	assert.deepEqual(labels(yt), ["Play/Pause", "Back 10s", "Fwd 10s", "Fullscreen", "New Tab", "Close Tab", "Duplicate", "{{llm}}"]);
+	assert.equal(yt.badge, 0);
+	assert.deepEqual(labels(yt), [null, "Play/Pause", "Back 10s", "Fwd 10s", "New Tab", "Close Tab", "Duplicate", "{{llm}}"]);
 	assert.deepEqual(dialLabels(yt), ["Seek", "Speed", "Tabs", "Volume"]);
-	assert.deepEqual(yt.keyOwners.map((o) => o?.id), ["site.youtube.com", "site.youtube.com", "site.youtube.com", "site.youtube.com", "app.browsers", "app.browsers", "app.browsers", "system"]);
+	assert.deepEqual(yt.keyOwners.map((o) => o?.id ?? null), [null, "site.youtube.com", "site.youtube.com", "site.youtube.com", "app.browsers", "app.browsers", "app.browsers", "system"]);
 
+	// No site layout: the browser's keys stay exactly where they were; its NEXT keys fill the empty top row.
 	const gh = resolve(cfg, ctx({ bundleId: "com.google.Chrome", url: "https://github.com/x" }));
-	assert.deepEqual(labels(gh), ["New Tab", "Close Tab", "Duplicate", "Reopen", "Back", "Copy URL", "Summarize", "{{llm}}"], "no site layout: browser fills the sub zone");
-	assert.deepEqual(dialLabels(gh), ["Tabs", "Scroll", "Zoom", "Volume"]);
+	assert.deepEqual(labels(gh), [null, "Reopen", "Back", "Copy URL", "New Tab", "Close Tab", "Duplicate", "{{llm}}"]);
+	assert.deepEqual(labels(gh).slice(4), labels(yt).slice(4), "app keys hold their positions across sites");
+	assert.deepEqual(dialLabels(gh), ["Scroll", "Zoom", "Tabs", "Volume"], "browser dials hold theirs too");
 
 	const studio = resolve(cfg, ctx({ bundleId: "com.google.Chrome", url: "https://studio.youtube.com/x" }));
-	assert.deepEqual(dialLabels(studio), ["Tabs", "Scroll", "Zoom", "Volume"], "site without dials: browser dials fill in");
+	assert.deepEqual(dialLabels(studio), ["Scroll", "Zoom", "Tabs", "Volume"], "site without dials: browser dials fill in");
+
+	// An old config.json whose zones still claim key 0: the badge wins.
+	const old = resolve({ ...cfg, settings: { ...cfg.settings, zones: { sub: { keys: [0, 1, 2, 3], dials: [0, 1] } } } }, ctx({ bundleId: "com.google.Chrome", url: "https://www.youtube.com/watch?v=abc" }));
+	assert.equal(old.keys[0], null);
+	// Badge off: the inside row gets key 0 back.
+	const nob = resolve({ ...cfg, settings: { ...cfg.settings, zones: undefined, badge: false } }, ctx({ bundleId: "com.google.Chrome", url: "https://www.youtube.com/watch?v=abc" }));
+	assert.equal(nob.badge, undefined);
+	assert.equal(labels(nob)[0], "Play/Pause");
 });
 
-test("composeSmart overflow: a short sub layout lends its spare slots back", () => {
+test("composeSmart overflow: spare slots take the other level's next keys in place; the rest is left for More", () => {
 	const sub: LayoutDef = { id: "site.a", keys: [{ label: "S1" }] };
-	const app: LayoutDef = { id: "app.b", keys: ["A1", "A2", "A3", "A4", "A5"].map((label) => ({ label })) };
+	const app: LayoutDef = { id: "app.b", keys: ["A1", "A2", "A3", "A4", "A5", "A6"].map((label) => ({ label })) };
 	const sys: LayoutDef = { id: "system", keys: [{ label: "AI" }] };
 	const r = composeSmart(8, "keys", { sub, app, system: sys }, { sub: sub.keys, app: app.keys, system: sys.keys }, DEFAULT_ZONES);
-	assert.deepEqual(r.items.map((k) => k?.label ?? null), ["S1", "A4", "A5", null, "A1", "A2", "A3", "AI"]);
+	assert.deepEqual(r.items.map((k) => k?.label ?? null), [null, "S1", "A4", "A5", "A1", "A2", "A3", "AI"]);
+	assert.deepEqual(r.left.map((x) => (x.item as { label: string }).label), ["A6"]);
 });
 
-test("pages: smart, each level in full, extra pages, system; duplicates dropped", () => {
-	const yt = resolve(cfg, ctx({ bundleId: "com.google.Chrome", url: "https://www.youtube.com/watch?v=abc" }));
-	assert.deepEqual(yt.pages.map((p) => p.id), ["smart", "sub", "site.youtube.com:Video", "app", "app.browsers:Tabs", "system"]);
-	const subPage = resolve(cfg, ctx({ bundleId: "com.google.Chrome", url: "https://www.youtube.com/watch?v=abc" }), { page: "sub" });
-	assert.deepEqual(labels(subPage), ["Play/Pause", "Back 10s", "Fwd 10s", "Fullscreen", "Captions", "Theater", "Next", "{{llm}}"], "full page keeps the AI key");
+test("pages: compact Smart, More, System with the frame kept; full mode keeps every level's page", () => {
+	const c = ctx({ bundleId: "com.google.Chrome", url: "https://www.youtube.com/watch?v=abc" });
+	const yt = resolve(cfg, c);
+	const ids = yt.pages.map((p) => p.id);
+	assert.equal(ids.at(0), "smart");
+	assert.equal(ids.at(-1), "system");
+	assert.ok(ids.slice(1, -1).every((id) => id.startsWith("more")), ids.join(" "));
+	const more = resolve(cfg, c, { page: "more" });
+	assert.deepEqual(labels(more), [null, "Fullscreen", "Captions", "Theater", "Next", "Reopen", "Back", "{{llm}}"], "what didn't fit, in order; badge and AI key stay");
+	const all = yt.pages.slice(1, -1).flatMap((p) => labels(resolve(cfg, c, { page: p.id })).filter((l) => l && l !== "{{llm}}"));
+	assert.equal(all.filter((l) => l === "Summarize").length, 1, "one key per name across More pages");
 	const sys = resolve(cfg, ctx({}), { page: "system" });
-	assert.equal(labels(sys)[6], "Battery");
-	const notes = resolve(cfg, ctx({}));
-	assert.deepEqual(notes.pages.map((p) => p.id), ["smart", "system"], "app page identical to smart is dropped");
+	assert.equal(labels(sys)[7], "{{llm}}", "the AI key never leaves key 8");
+	assert.equal(dialLabels(sys)[3], "Volume", "volume never leaves dial 4");
+	assert.equal(sys.keys[0], null);
+
+	const full = { ...cfg, settings: { ...cfg.settings, pages: "full" as const } };
+	assert.deepEqual(resolve(full, c).pages.map((p) => p.id), ["smart", "sub", "site.youtube.com:Video", "app", "app.browsers:Tabs", "system"]);
+	const subPage = resolve(full, c, { page: "sub" });
+	assert.deepEqual(labels(subPage), [null, "Play/Pause", "Back 10s", "Fwd 10s", "Fullscreen", "Captions", "Theater", "{{llm}}"], "full page keeps the badge and the AI key");
 });
 
 test("legacy pinned block becomes the system layout", () => {
@@ -357,23 +380,48 @@ function rig(config: Config = cfg) {
 	return { e, images, feedback, written, store };
 }
 
-test("engine: levels on the deck, page navigation by touch strip, page memory per context", () => {
-	const { e, images, feedback } = rig();
+test("engine: the frame on the deck — badge, layer colours, header, pages, Home on tap, context menu on hold", async () => {
+	const { e, images, feedback } = rig({ ...cfg, settings: { ...cfg.settings, holdMs: 30 } });
 	e.updateContext({ bundleId: "com.google.Chrome", app: "Chrome", url: "https://www.youtube.com/watch?v=1" });
 	assert.deepEqual(e.snapshot().levels, { system: "system", app: "app.browsers", sub: "site.youtube.com" });
-	assert.deepEqual(e.snapshot().keys, ["Play/Pause", "Back 10s", "Fwd 10s", "Fullscreen", "New Tab", "Close Tab", "Duplicate", "Claude"]);
-	assert.ok(images.get(0)!.includes("#FF0033") && images.get(4)!.includes("#14B8A6"), "stripe colour shows which level a key belongs to");
-	assert.ok(feedback.get(3)!.includes("1/6"), "page indicator on the strip");
+	assert.deepEqual(e.snapshot().keys, [null, "Play/Pause", "Back 10s", "Fwd 10s", "New Tab", "Close Tab", "Duplicate", "Claude"]);
+	assert.ok(images.get(0)!.includes("YouTube") && images.get(0)!.includes("#FF0033"), "the badge names the context in its brand colour");
+	assert.ok(images.get(1)!.includes("#F97316") && images.get(4)!.includes("#38BDF8") && images.get(7)!.includes("#71717A"), "stripe colour = layer");
+	const n = e.snapshot().page.of;
+	assert.ok(feedback.get(3)!.includes(`1/${n}`), "page indicator on the strip");
+	assert.ok(feedback.get(0)!.includes("Chrome › YouTube"), "dial 1 names where you are");
 	e.dialTouch(3, false, 190);
-	assert.equal(e.snapshot().page.id, "sub");
+	assert.equal(e.snapshot().page.id, "more");
 	e.dialTouch(0, false, 10);
 	assert.equal(e.snapshot().page.id, "smart");
-	e.goPage("app.browsers:Tabs");
-	assert.equal(e.snapshot().keys[0], "Pin Tab");
+	e.goPage("more");
+	assert.equal(e.snapshot().keys[1], "Fullscreen");
 	e.updateContext({ bundleId: "com.apple.Notes", app: "Notes", url: "" });
 	assert.equal(e.snapshot().page.id, "smart");
 	e.updateContext({ bundleId: "com.google.Chrome", app: "Chrome", url: "https://www.youtube.com/watch?v=2" });
-	assert.equal(e.snapshot().page.id, "app.browsers:Tabs", "page remembered for this context");
+	assert.equal(e.snapshot().page.id, "more", "page remembered for this context");
+
+	// Tap the badge: Home (page 1).
+	e.keyDown(0); e.keyUp(0);
+	assert.equal(e.snapshot().page.id, "smart");
+	// Hold the badge: the context menu, Close where Home is; letting go without using it keeps it for a tap.
+	e.keyDown(0);
+	await new Promise((r) => setTimeout(r, 60));
+	assert.equal(e.overlay?.id, "deckmenu");
+	assert.deepEqual(e.overlay?.keys.map((k) => k?.label), ["Close", "Hand-made", "Back", "Pin", "Edit", "Folder", "App", "AI model"]);
+	e.keyUp(0);
+	assert.equal(e.overlay?.id, "deckmenu");
+	e.keyDown(0); e.keyUp(0);
+	assert.equal(e.overlay, null, "key 0 closes it");
+	// Hold, use a menu key while holding, let go: closed.
+	e.keyDown(0);
+	await new Promise((r) => setTimeout(r, 60));
+	e.keyDown(3); e.keyUp(3);
+	e.keyUp(0);
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(e.overlay, null);
+	assert.ok(e.snapshot().forcedLayout, "Pin pressed from the held menu");
+	assert.ok(images.get(0)!.includes("Pinned") || e.contextLabel().startsWith("Pinned"), "pinned is visible");
 });
 
 test("engine: info keys poll and render; secrets gate keys; secretSet stores via prompt", async () => {
@@ -385,8 +433,9 @@ test("engine: info keys poll and render; secrets gate keys; secretSet stores via
 
 	e.goPage(0);
 	e.updateContext({ bundleId: "com.google.Chrome", app: "Chrome", url: "https://studio.youtube.com/x" });
-	e.goPage("sub");
 	await e.refreshMissingSecrets();
+	const subsPage = e.snapshot().page.pages.find((id) => (e.goPage(id), e.snapshot().keys.includes("Subs")));
+	assert.ok(subsPage);
 	const subsIdx = e.snapshot().keys.indexOf("Subs");
 	assert.ok(subsIdx >= 0);
 	assert.ok(images.get(subsIdx)!.includes("needs YOUTUBE_API_KEY"));
@@ -410,7 +459,7 @@ test("engine: http action resolves secrets from the key's own layout", async () 
 	const tick = () => new Promise((r) => setTimeout(r, 20));
 	const saved: Record<string, string[]>[] = [];
 	e.deps.saveSecretHosts = (h) => saved.push(structuredClone(h));
-	e.keyDown(0); e.keyUp(0);
+	e.keyDown(4); e.keyUp(4); // Ping: an app layout's first key, bottom row
 	await tick();
 	// First send of X_TOKEN to api.x.com: the deck asks; nothing is sent yet.
 	assert.equal(e.overlay?.title, "Send X_TOKEN to api.x.com?");
@@ -420,7 +469,7 @@ test("engine: http action resolves secrets from the key's own layout", async () 
 	assert.deepEqual(seen, [{ url: "https://api.x.com/ping", auth: "Bearer t0k" }]);
 	assert.deepEqual(saved.at(-1), { X_TOKEN: ["api.x.com"] });
 	// Allowed once: the next press sends without asking.
-	e.keyDown(0); e.keyUp(0);
+	e.keyDown(4); e.keyUp(4); // Ping: an app layout's first key, bottom row
 	await tick();
 	assert.equal(e.overlay, null);
 	assert.equal(seen.length, 2);
@@ -454,7 +503,8 @@ test("engine: ✨ Set up with research, info dry-run, versioned Update, legacy i
 	};
 	e.deps.evaluateInfo = async (spec) => spec.source.type === "file" ? { value: undefined, text: "—", error: "ENOENT", at: 0 } : { value: 120, text: "120", at: 0 };
 	e.updateContext({ bundleId: "com.apple.iWork.Pages", app: "Pages" });
-	assert.equal(e.snapshot().keys[6], "Set up");
+	assert.equal(e.setupTarget?.id, "app.com.apple.iWork.Pages", "the badge offers Set up");
+	assert.notEqual(e.snapshot().keys[6], "Set up", "no app key is taken over");
 	const r = await e.runSetup({ index: 6 });
 	assert.equal(r.ok, true, r.error);
 	assert.ok(searched[0].includes("Pages 2.0 keyboard shortcuts mac"), "version-aware query");
@@ -469,7 +519,7 @@ test("engine: ✨ Set up with research, info dry-run, versioned Update, legacy i
 
 	e.versions.set("com.apple.iWork.Pages", "3.0");
 	e.recompute(true);
-	assert.equal(e.snapshot().keys[6], "Update", "newer installed version offers an update");
+	assert.equal(e.setupTarget?.update, true, "newer installed version offers an update");
 });
 
 test("engine: site setup under the generic browser layout; hand-written layouts are never rebuilt", async () => {
@@ -481,7 +531,7 @@ test("engine: site setup under the generic browser layout; hand-written layouts 
 	assert.equal(r.ok, true, r.error);
 	assert.equal(written[0].level, "sub");
 	assert.deepEqual(e.snapshot().levels, { system: "system", app: "app.browsers", sub: "site.linear.app" });
-	assert.deepEqual(e.snapshot().keys, ["New Issue", "Reopen", "Back", "Copy URL", "New Tab", "Close Tab", "Duplicate", "Claude"], "site key + browser tab ops; browser overflow fills spare slots");
+	assert.deepEqual(e.snapshot().keys, [null, "New Issue", "Reopen", "Back", "New Tab", "Close Tab", "Duplicate", "Claude"], "site key on top, browser keys hold 4–6, browser overflow fills the spare top slots");
 	e.updateContext({ bundleId: "com.blackmagic-design.DaVinciResolve", app: "DaVinci Resolve", url: "" });
 	const refused = await e.runSetup({ force: true });
 	assert.match(refused.error!, /hand-written/);
@@ -518,7 +568,8 @@ test("files go to the folder for their level", () => {
 });
 
 test("a site page without dials borrows the browser's", () => {
-	const r = resolve(cfg, ctx({ bundleId: "com.google.Chrome", url: "https://studio.youtube.com/x" }), { page: "sub" });
+	const full = { ...cfg, settings: { ...cfg.settings, pages: "full" as const } };
+	const r = resolve(full, ctx({ bundleId: "com.google.Chrome", url: "https://studio.youtube.com/x" }), { page: "sub" });
 	assert.deepEqual(dialLabels(r), ["Tabs", "Scroll", "Zoom", "Volume"]);
 	assert.equal(r.dialOwners[0]?.id, "app.browsers");
 });
@@ -533,7 +584,9 @@ test("zones for every deck: + keeps its zones; others split sub/app/system in re
 	assert.deepEqual(zonesFor(PLUS), DEFAULT_ZONES);
 	const xl = zonesFor(XL);
 	assert.deepEqual(xl.system.keys, [23, 24, 25, 26, 27, 28, 29, 30]);
-	assert.equal(xl.sub.keys.length, 12);
+	assert.deepEqual([xl.sub.keys.at(0), xl.sub.keys.length], [1, 11], "key 0 is the badge");
+	assert.equal(zonesFor({ keys: 6, dials: 0, cols: 3, rows: 2 }).sub.keys.at(0), 1, "a Mini gets the badge too");
+	assert.equal(zonesFor({ keys: 3, dials: 0, cols: 3, rows: 1 }).sub.keys.at(0), 0, "a pedal doesn't");
 	assert.ok(xl.app.keys.includes(31), "the last key (page key) shows app keys when there's one page");
 	const studio = zonesFor({ keys: 32, dials: 2, cols: 16, rows: 2 });
 	assert.deepEqual([studio.sub.dials, studio.app.dials, studio.system.dials], [[0], [], [1]]);
@@ -756,4 +809,100 @@ test("engine: ✨ Set up for the CLI in the front terminal (sub.cli.<name>), sla
 	// At a shell prompt (no CLI) there's nothing CLI-specific to set up.
 	e.updateContext({ sub: "" });
 	assert.notEqual(e.setupTargetFor(e.resolved)?.kind, "cli");
+});
+
+// ---------------- calm switching ----------------
+
+test("engine: calm switching — settle before switching, freeze while in use, guard presses, announce", async () => {
+	const { e } = rig({ ...cfg, settings: { ...cfg.settings, settleMs: 40, freezeMs: 200, inputGuardMs: 100 } });
+	const terminal = { bundleId: "com.apple.Terminal", app: "Terminal", via: "test", errors: [] as string[] };
+	const zoom = { bundleId: "us.zoom.xos", app: "zoom.us", via: "test", errors: [] as string[] };
+	let front = terminal;
+	const sent: string[] = [];
+	// A fake OS: only the front app is real; everything else does nothing (no keystrokes leave the test).
+	setPlatform(new Proxy(e.os, { get: (t, k) => k === "frontmost" ? async () => front : k === "frontCli" ? undefined : k === "sendKeys" ? async (s: string) => void sent.push(s) : typeof (t as never)[k] === "function" ? async () => undefined : (t as never)[k] }));
+	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	try {
+		await e.detect();
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal", "first detection applies at once");
+
+		// A new app must hold still for settleMs; the deck re-checks by itself.
+		front = zoom;
+		await e.detect();
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal", "not settled yet");
+		await sleep(90);
+		assert.equal(e.ctx.bundleId, "us.zoom.xos");
+		assert.match(e.banner?.text ?? "", /zoom/i, "the switch is announced on the strip");
+
+		// Presses aimed at the old keys, right after the switch, are dropped (down and up).
+		e.keyDown(0); e.keyUp(0);
+		assert.ok(e.logs.some((l) => l.msg.includes("ignored: keys just changed")));
+		assert.deepEqual(sent, []);
+
+		// A press freezes the deck: the next switch waits until freezeMs after it.
+		await sleep(120);
+		e.keyDown(7); e.keyUp(7);
+		front = terminal;
+		await e.detect();
+		await sleep(90);
+		assert.equal(e.ctx.bundleId, "us.zoom.xos", "frozen while in use");
+		await sleep(200);
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal", "applied once idle");
+
+		// A flicker that returns before settling never switches.
+		await sleep(150);
+		front = zoom; await e.detect(); front = terminal;
+		await sleep(90);
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal");
+		assert.equal(e.contextLabel(), "Terminal");
+	} finally {
+		setPlatform(undefined);
+	}
+});
+
+test("engine: Back, Discard, moments, auto setup waits for idle, hold/guess marks", async () => {
+	const { e, images, written } = rig({ ...cfg, settings: { ...cfg.settings, settleMs: 0, freezeMs: 150, inputGuardMs: 0, autoSetup: "auto", setupDwellMs: 10 } });
+	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	let front = { bundleId: "com.apple.Notes", app: "Notes", via: "test", errors: [] as string[] };
+	const activated: string[] = [];
+	setPlatform(new Proxy(e.os, { get: (t, k) => k === "frontmost" ? async () => front : k === "frontCli" ? undefined : k === "activate" ? async (id: string) => void activated.push(id) : typeof (t as never)[k] === "function" ? async () => undefined : (t as never)[k] }));
+	try {
+		// Back: the app you came from.
+		await e.detect();
+		front = { ...front, bundleId: "com.apple.Terminal", app: "Terminal" };
+		await e.detect();
+		assert.equal(e.ctx.bundleId, "com.apple.Terminal");
+		await e.back();
+		assert.deepEqual(activated, ["com.apple.Notes"]);
+
+		// A moment: the agent waits → the Approve key is framed in amber and the badge says so.
+		e.setState("agent.status", "waiting");
+		const approve = e.snapshot().keys.indexOf("Approve");
+		assert.ok(approve > 0);
+		assert.ok(images.get(approve)!.includes('stroke="#F59E0B"'), "Approve is framed");
+		assert.ok(images.get(0)!.includes("Approve: needs you"));
+		e.setState("agent.status", "running");
+		assert.ok(!images.get(approve)!.includes('stroke="#F59E0B"'));
+
+		// Auto setup: generated in the background, applied only once you stop pressing keys; then Discard.
+		e.deps.ask = async () => (await sleep(80), JSON.stringify({ name: "Pages", keys: [{ label: "Bold", do: { keys: "cmd+b" } }, { label: "Guess", hold: { keys: "cmd+i" }, do: { keys: "cmd+shift+9" } }] }));
+		front = { ...front, bundleId: "com.apple.iWork.Pages", app: "Pages" };
+		await e.detect();
+		assert.equal(e.setupTarget?.id, "app.com.apple.iWork.Pages");
+		await sleep(30);                         // dwell passed: setup runs
+		e.keyDown(5); e.keyUp(5);                // ...while you keep using the deck
+		await sleep(60);
+		assert.equal(e.resolved.levels.app?.id, "app.default", "not applied while in use");
+		await sleep(250);
+		assert.equal(e.resolved.levels.app?.id, "app.com.apple.iWork.Pages", "applied once idle");
+		assert.equal(written.at(-1)?.id, "app.com.apple.iWork.Pages");
+		assert.match(e.banner?.text ?? "", /New layout: Pages/);
+		const g = e.snapshot().keys.indexOf("Guess");
+		assert.ok(images.get(g)!.includes('stroke="#FBBF24"'), "a key from the model's memory alone is marked");
+		e.discardGenerated();
+		assert.notEqual(e.resolved.levels.app?.id, "app.com.apple.iWork.Pages");
+		assert.equal(e.setupState["app.com.apple.iWork.Pages"]?.error, "discarded", "auto setup won't recreate it");
+	} finally {
+		setPlatform(undefined);
+	}
 });

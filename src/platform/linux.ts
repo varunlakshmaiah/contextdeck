@@ -119,6 +119,8 @@ export function makeLinuxPlatform(cmdKey: () => "ctrl" | "win" = () => "ctrl"): 
 		browsers: ["google-chrome", "chromium", "chromium-browser", "brave-browser", "firefox", "firefox-esr", "microsoft-edge", "vivaldi-stable", "opera", "zen", "librewolf"],
 		commandAllowlist: { "/usr/bin/upower": ["-i", "-e"], "/usr/bin/acpi": "any", "/usr/bin/df": "any", "/usr/bin/uptime": "any", gh: ["api", "pr", "issue", "run", "status"], git: ["status", "log", "rev-parse", "branch", "-C"] },
 		frontmost,
+		// wmctrl matches the window class (= our app id); X11 only.
+		activate: async (appId) => void (await run("wmctrl", ["-x", "-a", appId], { timeout: 3000 })),
 		frontCli: async (front) => front.pid ? foregroundCli(parsePs(await run("ps", ["-A", "-o", "pid=,ppid=,tty=,stat=,args="], { timeout: 2000 })), { pid: front.pid, title: lastTitle }) : undefined,
 		browserTab: async () => ({ url: "", title: stripBrowserSuffix(lastTitle) }),
 		windowTitle: async () => lastTitle,

@@ -32,7 +32,7 @@ import type { LayoutDef, OverlaySpec } from "./types";
  *   GET  /layouts | /layouts/:id
  *   POST /ui/open                      open the app in your browser
  *   POST /setup      {"force":false,"update":false}  auto-configure the app/site in front (waits; returns the result)
- *   POST /page       {"page":"next"|"prev"|"smart"|"sub"|"app"|"system"|<id>}
+ *   POST /page       {"page":"next"|"prev"|"smart"|"more"|"system"|<id>}
  *   POST /reload
  *   GET  /secrets                      declared secrets (names, hosts, where used) and which are missing — never values
  *   POST /secrets    {"name","value"}  store a secret in the OS credential store (values never come back out)

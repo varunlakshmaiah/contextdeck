@@ -364,6 +364,7 @@ export const macPlatform: Platform = {
 	},
 	frontmost,
 	frontCli,
+	activate: async (appId) => void (await run("/usr/bin/open", ["-b", appId], { timeout: 3000 })),
 	browserTab,
 	windowTitle,
 	readWindowText,

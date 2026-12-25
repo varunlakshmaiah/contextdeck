@@ -78,25 +78,29 @@ Save any file and the deck reloads instantly. An emptied file means that layout 
 
 ## Levels, zones and pages
 
-**Page 1 ("Smart")** mixes the levels by zone. You can change the zones in `config.json → settings.zones`:
+The deck is a fixed frame around the keys that change. The frame never moves, so your hand always knows where Home and the AI key are:
 
 ```
- ┌──────┬──────┬──────┬──────┐
- │ sub  │ sub  │ sub  │ sub  │   e.g. YouTube: Play/Pause · Back 10s · Fwd 10s · Fullscreen
- ├──────┼──────┼──────┼──────┤
- │ app  │ app  │ app  │ sys  │   e.g. Browser: New Tab · Close Tab · Duplicate · AI key
- └──────┴──────┴──────┴──────┘
-  dials:  sub    sub    app    sys    e.g. Seek · Speed · Tabs · Volume
+ ┌───────┬──────┬──────┬──────┐
+ │ badge │inside│inside│inside│   e.g. YouTube: Play/Pause · Back 10s · Fwd 10s
+ ├───────┼──────┼──────┼──────┤
+ │  app  │ app  │ app  │ sys  │   e.g. Browser: New Tab · Close Tab · Duplicate · AI key
+ └───────┴──────┴──────┴──────┘
+  dials:  inside inside app    sys    e.g. Seek · Speed · Tabs · Volume
 ```
 
-Each layout lists its keys **most important first**. When a level has nothing, its zone goes to the other level, so a plain Chrome tab shows 7 browser keys. Spare slots take the next keys in line. Each key's top stripe has its layout's color, so you can see which level it belongs to.
+- **The badge (key 1)** says where you are: the site, document or CLI, the app, and page dots. **Tap it for Home** (page 1, any overlay closed). **Hold it for the context menu.** It shows a lock when pinned, "✨ hold: set up" when something here can be set up, and turns amber with the key's name when a key needs you.
+- **Each layer owns its keys.** Inside keys (the site, document or CLI) sit on the top row; app keys always start at key 5; the AI key is key 8 and volume dial 4. When the inside layer is empty or short, its slots take the app's *next* keys, so the app's own keys never move. Layouts list keys **most important first**.
+- **Colour means layer:** the stripe on top of each key is orange for inside, blue for the app, grey for system and amber for takeovers. The layout's own colour stays on the badge.
+- **Marks:** a grey notch in a key's top-right corner means it does something else when held. A hollow amber dot means an AI-made key came from the model's memory only, not from the app's menus or documentation.
+- **Moments:** a key with `"attention": { "state": "agent.status", "is": ["waiting"] }` gets an amber frame while that state holds, and the badge names it from any page. The Terminal layout's **Approve** key does this for the Claude Code hooks below.
 
-**More pages:** each level in full, any `"pages": [{ "name", "keys", "dials" }]` a layout adds, and the system page. For example, YouTube gives you Smart → YouTube → Video → Browser → Tabs → System.
+**Pages (compact, the default):** Smart, then **More** (keys that didn't fit and every layout's extra pages, one key per name, as many pages as needed), then **System**. The badge, the AI key and volume stay on every page. `settings.pages: "full"` brings back one page per level and per extra page. `settings.badge: false` gives key 1 back to the inside row.
 
 **Changing pages:**
-- Tap the far left or far right edge of the touch strip.
+- Swipe the touch strip, or tap its far left or far right edge.
 - Long-touch the strip to go to the next page.
-- Use **Next page** in the deck menu, or `deck page next|sub|app|system`.
+- Tap the badge to go back to page 1.
 
 The deck remembers your page per context, so going back to YouTube returns to the page you left.
 
@@ -112,6 +116,17 @@ The deck remembers your page per context, so going back to YouTube returns to th
 ## Pages and swiping
 
 Swipe the touch strip (or tap its outer edges) to change ContextDeck's page; the `1/3` on the last dial shows where you are. Stream Deck keeps swipes for itself, so the bundled profile has five identical Stream Deck pages: when one appears, ContextDeck knows which way you swiped, turns its own page, and moves back to the middle page so you can keep swiping either way (`settings.swipeRecenter: false` turns the jump back off). Decks without a touch strip use the page key.
+
+## Calm switching
+
+The deck never changes under your hand:
+
+- **Settle:** a new app, site or CLI must stay in front for 0.4 s before the deck switches, so alt-tab and popups don't repaint it.
+- **Freeze while in use:** after any press, dial turn or touch, and while a key is held, switches wait until 1.5 s of quiet. Pressing New Tab twice opens two tabs.
+- **Input guard:** presses in the first 0.3 s after an automatic switch were aimed at the old keys, so they are ignored.
+- **Where you are:** dial 1's corner always names the context (`Chrome › YouTube`, `Ghostty › claude`, `Pinned · …`), and each switch shows the new context across the whole touch strip for 1.5 s.
+
+Tune with `settings.settleMs`, `freezeMs`, `inputGuardMs` (milliseconds) and `announce: false`.
 
 ## Every Stream Deck
 
@@ -317,25 +332,29 @@ Provider keys are stored under the provider id: `deck secret set <id>` (or **AI 
 
 Hold the AI key and choose **AI model** to switch providers. `deck llm test` checks every provider the deck uses.
 
-## Deck menu (hold the AI key)
+## Context menu (hold the badge)
+
+Hold the badge (or the AI key) and the menu appears; let go after pressing a key and it closes. Let go without pressing anything and it stays for 5 seconds so you can tap instead. **Close** sits on key 1, where Home is.
 
 | Key | What it does |
 |---|---|
+| Close | back to the keys |
 | ✨ Set up / Update / Rebuild | creates, updates or regenerates the layout for what's in front |
+| Back | brings the app you were in before to the front (macOS; Linux with `wmctrl`) |
+| Pin / Unpin | keeps this layout when you switch apps; the badge shows a lock |
 | Edit | opens this layout's file |
-| Add key | stores the first missing secret (when one is missing) |
-| Folder | opens the layouts folder |
+| Discard / Add key / Mode / Folder | throws away the AI-made layout here (auto setup won't recreate it), or stores a missing secret, or switches mode, or opens the layouts folder |
 | App | opens the ContextDeck app |
-| Pin / Unpin | keeps this layout when you switch apps |
 | AI model | switches provider |
-| Next page | moves to the next page |
+
+**Set up is offered, never forced.** When something has no layout, the badge says "✨ hold: set up" instead of taking over an app key. With `"autoSetup": "auto"`, the new layout is generated in the background and applied only once you stop using the deck; the touch strip announces it, and Discard undoes it.
 
 Hand-written layouts are never rebuilt; edit them instead.
 
 ## CLI and API
 
 ```bash
-~/.contextdeck/deck status | page next|sub|app|system | setup [--force|--update] | menus [bundleId]
+~/.contextdeck/deck status | page next|prev|smart|more|system | setup [--force|--update] | menus [bundleId]
 ~/.contextdeck/deck state agent.status=running render.progress=40 | flag recording=true | flash "Done"
 ~/.contextdeck/deck secret list | secret set NAME | secret rm NAME
 ~/.contextdeck/deck llm | llm use <id>|default | llm test [id]
